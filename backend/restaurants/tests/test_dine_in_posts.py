@@ -210,3 +210,66 @@ class DineInPostsTestSuite(TestCase):
         del_res = self.client.delete(f'/api/dine-in-posts/{inactive_post.id}/')
         self.assertEqual(del_res.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(RestaurantMediaPost.objects.filter(id=inactive_post.id).exists())
+
+    def test_07_multipart_temporary_uploaded_file_does_not_crash_deepcopy(self):
+        """
+        Regression test for TypeError: cannot pickle '_io.BufferedRandom' object
+        when Django parses multipart video uploads > 2.5MB into TemporaryUploadedFile.
+        """
+        from unittest.mock import patch
+        from django.core.files.uploadedfile import TemporaryUploadedFile
+
+        self.client.force_authenticate(user=self.dab_manager)
+
+        temp_video = TemporaryUploadedFile('reel_video.mp4', 'video/mp4', 1024, 'utf-8')
+        temp_video.write(b'\x00\x00\x00\x18ftypmp42' + b'\x00' * 1000)
+        temp_video.seek(0)
+
+        mock_media_info = {
+            'media_url': 'https://res.cloudinary.com/demo/video/upload/v1/foodsphere/dine_in_videos/reel_video.mp4',
+            'thumbnail_url': 'https://res.cloudinary.com/demo/video/upload/v1/foodsphere/dine_in_videos/reel_video.jpg',
+            'cloudinary_public_id': 'foodsphere/dine_in_videos/reel_video',
+            'media_type': 'VIDEO',
+        }
+
+        with patch('restaurants.media_service.handle_media_upload_or_url', return_value=mock_media_info) as mock_upload:
+            response = self.client.post(
+                '/api/dine-in-posts/',
+                {
+                    'restaurant': str(self.dab.id),
+                    'title': 'Chicken Corn Soup Reel',
+                    'caption': 'Fresh hot soup',
+                    'media_type': 'VIDEO',
+                    'is_active': 'true',
+                    'linked_menu_item': str(self.dab_item.id),
+                    'media_file': temp_video,
+                },
+                format='multipart',
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data['linked_menu_item'], self.dab_item.id)
+        self.assertEqual(response.data['linked_item_details']['name'], 'Test Steam Prawns')
+        self.assertEqual(response.data['cloudinary_public_id'], 'foodsphere/dine_in_videos/reel_video')
+        self.assertTrue(mock_upload.called)
+
+    def test_08_cross_brand_linked_menu_item_rejected_with_400(self):
+        from restaurants.models import MenuCategory, MenuItem
+
+        ts_cat = MenuCategory.objects.create(restaurant=self.ts, name="TS BBQ")
+        ts_item = MenuItem.objects.create(
+            category=ts_cat,
+            name="Tandoori Platter",
+            price=1800.00,
+            is_available=True
+        )
+
+        self.client.force_authenticate(user=self.dab_manager)
+        response = self.client.post('/api/dine-in-posts/', {
+            'title': 'Cross Brand Tag Attempt',
+            'media_type': 'VIDEO',
+            'media_url': 'https://example.com/video.mp4',
+            'linked_menu_item': ts_item.id,
+        })
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('does not belong to this restaurant brand', str(response.data))

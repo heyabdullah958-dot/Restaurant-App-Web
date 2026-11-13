@@ -113,15 +113,27 @@ def handle_media_upload_or_url(media_file=None, direct_url='', media_type='VIDEO
         if is_cloudinary_active:
             try:
                 import cloudinary.uploader
+                # Always rewind stream before uploading
+                if hasattr(media_file, 'seek'):
+                    media_file.seek(0)
+
                 if detected_type == 'VIDEO':
-                    res = cloudinary.uploader.upload(
-                        media_file,
+                    # Use disk path when Django streamed to TemporaryUploadedFile so cloudinary closes its own fd
+                    if hasattr(media_file, 'temporary_file_path'):
+                        upload_source = media_file.temporary_file_path()
+                    else:
+                        if hasattr(media_file, 'seek'):
+                            media_file.seek(0)
+                        upload_source = media_file
+
+                    # Use chunked upload_large with async transcoding to eliminate blocking timeouts
+                    res = cloudinary.uploader.upload_large(
+                        upload_source,
                         resource_type='video',
                         folder='foodsphere/dine_in_videos',
-                        eager=[{
-                            'format': 'mp4',
-                            'transformation': [{'quality': 'auto:good'}, {'fetch_format': 'mp4'}]
-                        }]
+                        chunk_size=6000000,
+                        eager_async=True,
+                        filename=getattr(media_file, 'name', 'reel.mp4')
                     )
                     sec_url = res.get('secure_url', '')
                     pub_id = res.get('public_id', '')
@@ -147,9 +159,12 @@ def handle_media_upload_or_url(media_file=None, direct_url='', media_type='VIDEO
                         'media_type': 'IMAGE'
                     }
             except Exception as e:
-                logger.warning(f"Cloudinary upload failed, falling back to local media storage: {e}")
+                logger.error(f"Cloudinary upload failed: {e}", exc_info=True)
+                raise ValueError(f"Cloudinary upload failed: {str(e)}")
 
-        # Local fallback file storage with extension allowlist
+        # Local fallback file storage (DEV only when Cloudinary is disabled)
+        if hasattr(media_file, 'seek'):
+            media_file.seek(0)
         ext = os.path.splitext(media_file.name)[1].lower()
         if not ext or ext not in ALLOWED_EXTENSIONS.get(detected_type, set()):
             ext = '.mp4' if detected_type == 'VIDEO' else '.jpg'

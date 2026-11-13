@@ -501,6 +501,17 @@ class RestaurantMediaPostSerializer(serializers.ModelSerializer):
             'category_name': item.category.name if item.category else '',
         }
 
+    def validate(self, attrs):
+        restaurant = attrs.get('restaurant') or (self.instance.restaurant if self.instance else None)
+        linked_item = attrs.get('linked_menu_item')
+        if linked_item and restaurant:
+            item_restaurant_id = getattr(linked_item.category, 'restaurant_id', None) if linked_item.category else None
+            if item_restaurant_id and item_restaurant_id != restaurant.id:
+                raise serializers.ValidationError({
+                    'linked_menu_item': 'Selected menu item does not belong to this restaurant brand.'
+                })
+        return super().validate(attrs)
+
     def get_active_count_for_restaurant(self, obj):
         if not obj.restaurant_id:
             return 0

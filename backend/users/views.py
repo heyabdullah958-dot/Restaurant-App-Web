@@ -151,6 +151,8 @@ class UserProfileView(APIView):
             })
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    patch = put
+
 class LoyaltyHistoryView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 

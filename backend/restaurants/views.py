@@ -1,5 +1,6 @@
 from django.db.models import Q
 import logging
+import hashlib
 from rest_framework import generics, permissions, viewsets, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -219,8 +220,12 @@ class AdminMenuItemViewSet(viewsets.ModelViewSet):
         user = self.request.user
         if user.is_superuser:
             return MenuItem.objects.all()
-        from config.admin_utils import get_managed_restaurant
+        from config.admin_utils import get_managed_restaurant, get_managed_branch
         managed_restaurant = get_managed_restaurant(user)
+        if not managed_restaurant:
+            managed_branch = get_managed_branch(user)
+            if managed_branch:
+                managed_restaurant = managed_branch.restaurant
         if managed_restaurant:
             return MenuItem.objects.filter(category__restaurant=managed_restaurant)
         return MenuItem.objects.none()
@@ -228,10 +233,14 @@ class AdminMenuItemViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         user = self.request.user
         if not user.is_superuser:
-            from config.admin_utils import get_managed_restaurant
+            from config.admin_utils import get_managed_restaurant, get_managed_branch
             managed_restaurant = get_managed_restaurant(user)
+            if not managed_restaurant:
+                managed_branch = get_managed_branch(user)
+                if managed_branch:
+                    managed_restaurant = managed_branch.restaurant
             category = serializer.validated_data.get('category')
-            if category and category.restaurant != managed_restaurant:
+            if category and managed_restaurant and category.restaurant != managed_restaurant:
                 from rest_framework.exceptions import ValidationError
                 raise ValidationError("You cannot add items to a category belonging to another restaurant.")
         serializer.save()
@@ -239,10 +248,14 @@ class AdminMenuItemViewSet(viewsets.ModelViewSet):
     def perform_update(self, serializer):
         user = self.request.user
         if not user.is_superuser:
-            from config.admin_utils import get_managed_restaurant
+            from config.admin_utils import get_managed_restaurant, get_managed_branch
             managed_restaurant = get_managed_restaurant(user)
+            if not managed_restaurant:
+                managed_branch = get_managed_branch(user)
+                if managed_branch:
+                    managed_restaurant = managed_branch.restaurant
             category = serializer.validated_data.get('category')
-            if category and category.restaurant != managed_restaurant:
+            if category and managed_restaurant and category.restaurant != managed_restaurant:
                 from rest_framework.exceptions import ValidationError
                 raise ValidationError("You cannot move items to a category belonging to another restaurant.")
         serializer.save()
@@ -474,7 +487,7 @@ class AdminBranchRiderViewSet(viewsets.ModelViewSet):
 class BranchItemAvailabilityView(generics.GenericAPIView):
     """
     POST /api/restaurants/branch-item-availability/
-    Allows branch managers or super admins to override is_available per branch.
+    Allows branch managers or super admins to override is_available per branch (or brand-wide if branch_id is omitted).
     Payload: { "branch_id": 1, "menu_item_id": 5, "is_available": false }
     """
     permission_classes = [permissions.IsAdminUser]
@@ -482,17 +495,24 @@ class BranchItemAvailabilityView(generics.GenericAPIView):
     def post(self, request):
         branch_id = request.data.get('branch_id')
         menu_item_id = request.data.get('menu_item_id')
-        is_available = request.data.get('is_available', True)
+        is_available = bool(request.data.get('is_available', True))
 
-        if not branch_id or not menu_item_id:
-            return Response({'error': 'branch_id and menu_item_id are required.'}, status=400)
+        if not menu_item_id:
+            return Response({'error': 'menu_item_id is required.'}, status=400)
 
         from .models import Branch, MenuItem, BranchMenuItemAvailability
         try:
-            branch = Branch.objects.get(id=branch_id)
-            menu_item = MenuItem.objects.get(id=menu_item_id)
-        except (Branch.DoesNotExist, MenuItem.DoesNotExist):
-            return Response({'error': 'Branch or MenuItem not found.'}, status=404)
+            menu_item = MenuItem.objects.select_related('category__restaurant').get(id=menu_item_id)
+        except MenuItem.DoesNotExist:
+            return Response({'error': 'MenuItem not found.'}, status=404)
+
+        restaurant = menu_item.category.restaurant
+        branch = None
+        if branch_id:
+            try:
+                branch = Branch.objects.get(id=branch_id, restaurant=restaurant)
+            except Branch.DoesNotExist:
+                return Response({'error': f'Branch #{branch_id} not found for this restaurant.'}, status=404)
 
         user = request.user
         if not user.is_superuser:
@@ -500,30 +520,50 @@ class BranchItemAvailabilityView(generics.GenericAPIView):
             managed_branch = get_managed_branch(user)
             managed_restaurant = get_managed_restaurant(user)
             has_permission = False
-            if managed_branch and managed_branch.id == branch.id:
+            if branch and managed_branch and managed_branch.id == branch.id:
                 has_permission = True
-            elif managed_restaurant and branch.restaurant_id == managed_restaurant.id:
+            elif managed_restaurant and restaurant.id == managed_restaurant.id:
                 has_permission = True
             elif user.is_staff and (
-                user.groups.filter(name__icontains=branch.restaurant.slug).exists() or
-                (hasattr(user, 'manager_profile') and user.manager_profile and user.manager_profile.branch_id == branch.id)
+                user.groups.filter(name__icontains=restaurant.slug).exists() or
+                (hasattr(user, 'manager_profile') and user.manager_profile and (
+                    (branch and user.manager_profile.branch_id == branch.id) or
+                    (user.manager_profile.restaurant_id == restaurant.id) or
+                    (managed_branch and managed_branch.restaurant_id == restaurant.id)
+                ))
             ):
                 has_permission = True
 
             if not has_permission:
-                return Response({'error': 'You do not manage this branch.'}, status=403)
+                return Response({'error': 'You do not have management permissions for this restaurant/branch.'}, status=403)
 
-        override, created = BranchMenuItemAvailability.objects.update_or_create(
-            branch=branch,
-            menu_item=menu_item,
-            defaults={'is_available': is_available}
-        )
+        if branch:
+            override, created = BranchMenuItemAvailability.objects.update_or_create(
+                branch=branch,
+                menu_item=menu_item,
+                defaults={'is_available': is_available}
+            )
+            # If restaurant has only 1 active branch, sync menu_item.is_available
+            active_branch_count = restaurant.branches.filter(is_active=True).count()
+            if active_branch_count <= 1:
+                menu_item.is_available = is_available
+                menu_item.save(update_fields=['is_available'])
+        else:
+            # Brand-wide toggle: update global item state and all branch overrides
+            menu_item.is_available = is_available
+            menu_item.save(update_fields=['is_available'])
+            for br in restaurant.branches.all():
+                BranchMenuItemAvailability.objects.update_or_create(
+                    branch=br,
+                    menu_item=menu_item,
+                    defaults={'is_available': is_available}
+                )
 
         return Response({
             'success': True,
-            'branch_id': branch.id,
+            'branch_id': branch.id if branch else None,
             'menu_item_id': menu_item.id,
-            'is_available': override.is_available
+            'is_available': is_available
         })
 
 
@@ -561,7 +601,7 @@ class RestaurantReviewViewSet(viewsets.ModelViewSet):
         from rest_framework.exceptions import ValidationError
         from orders.models import Order
 
-        data = request.data.copy()
+        data = {k: v for k, v in request.data.items() if not hasattr(v, 'read')}
         order_id = data.get('order')
         restaurant_input = data.get('restaurant')
         slug = self.kwargs.get('slug')
@@ -878,6 +918,12 @@ class RestaurantMediaPostViewSet(viewsets.ModelViewSet):
         response = super().list(request, *args, **kwargs)
         response['Cache-Control'] = 'no-cache, no-store, must-revalidate, max-age=0'
         response['Pragma'] = 'no-cache'
+        try:
+            posts_data = response.data if isinstance(response.data, list) else (response.data.get('results', []) if isinstance(response.data, dict) else [])
+            sig = "-".join(f"{p.get('id')}:{p.get('is_active')}:{p.get('title')}" for p in posts_data)
+            response['ETag'] = f'"{hashlib.md5(sig.encode()).hexdigest()}"'
+        except Exception as e:
+            logger.debug(f"ETag calculation skipped: {e}")
         return response
 
     def create(self, request, *args, **kwargs):
@@ -889,7 +935,20 @@ class RestaurantMediaPostViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        data = request.data.copy()
+        data = {
+            k: v for k, v in request.data.items()
+            if k not in ('media_file', 'video', 'file') and not hasattr(v, 'read')
+        }
+
+        # Normalize payload aliases & empty FK values
+        if 'caption' not in data and 'description' in data:
+            data['caption'] = data['description']
+        if 'linked_menu_item' not in data:
+            alias_item = data.get('menu_item') or data.get('tagged_item')
+            if alias_item is not None:
+                data['linked_menu_item'] = alias_item
+        if data.get('linked_menu_item') in ('', 'null', 'undefined', 'None'):
+            data['linked_menu_item'] = None
 
         # Enforce tenant scoping for branch managers
         if not user.is_superuser and managed_restaurant:
@@ -900,13 +959,14 @@ class RestaurantMediaPostViewSet(viewsets.ModelViewSet):
             return Response({"restaurant": ["This field is required."]}, status=status.HTTP_400_BAD_REQUEST)
 
         # Handle media upload or direct URL
-        media_file = request.FILES.get('media_file')
+        media_file = request.FILES.get('media_file') or request.FILES.get('video') or request.FILES.get('file')
         direct_url = data.get('media_url', '')
         media_type = data.get('media_type', 'VIDEO')
 
         if not media_file and not direct_url:
+            msg = "Either media_file or media_url must be provided."
             return Response(
-                {"error": "Either media_file or media_url must be provided."},
+                {"success": False, "error": msg, "message": msg},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
@@ -919,19 +979,29 @@ class RestaurantMediaPostViewSet(viewsets.ModelViewSet):
                 request=request
             )
         except ValueError as ve:
-            return Response({"error": str(ve)}, status=status.HTTP_400_BAD_REQUEST)
+            logger.warning(f"Media upload validation error: {ve}")
+            return Response(
+                {"success": False, "error": str(ve), "message": str(ve)},
+                status=status.HTTP_400_BAD_REQUEST
+            )
         except Exception as e:
-            logger.error(f"Media upload processing failed: {e}")
-            return Response({"error": f"Upload failed: {str(e)}"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            logger.exception(f"Unexpected error processing media upload: {e}")
+            msg = f"Upload failed: {str(e)}"
+            return Response(
+                {"success": False, "error": msg, "message": msg},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
         data['media_url'] = media_info['media_url']
         data['thumbnail_url'] = media_info.get('thumbnail_url', '') or data.get('thumbnail_url', '')
-        data['cloudinary_public_id'] = media_info.get('cloudinary_public_id', '')
         data['media_type'] = media_info.get('media_type', media_type)
 
         serializer = self.get_serializer(data=data)
         serializer.is_valid(raise_exception=True)
-        post = serializer.save(created_by=user)
+        post = serializer.save(
+            created_by=user,
+            cloudinary_public_id=media_info.get('cloudinary_public_id', '')
+        )
 
         # Enforce 10-post FIFO auto-cleanup
         purge_overflow_media_posts(post.restaurant)
@@ -960,7 +1030,12 @@ class RestaurantMediaPostViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        data = request.data.copy()
+        data = {
+            k: v for k, v in request.data.items()
+            if k not in ('media_file', 'video', 'file') and not hasattr(v, 'read')
+        }
+        if data.get('linked_menu_item') in ('', 'null', 'undefined', 'None'):
+            data['linked_menu_item'] = None
         if 'restaurant' in data and not user.is_superuser:
             data['restaurant'] = instance.restaurant.id
 

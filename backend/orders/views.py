@@ -289,6 +289,7 @@ class OrderTrackView(APIView):
     throttle_classes = [OrderTrackingThrottle]
 
     def get(self, request, pk=None):
+        pk = pk or request.query_params.get('order_id') or request.query_params.get('id')
         token = request.query_params.get('token') or request.query_params.get('tracking_token')
         
         try:
@@ -710,9 +711,21 @@ class ReorderView(APIView):
         available_items = []
         unavailable_items = []
 
+        from restaurants.models import BranchMenuItemAvailability
+        branch = order.branch
+
         for item in order.items.all():
             mi = item.menu_item
-            if not mi.is_available:
+            is_avail = mi.is_available
+            if is_avail and branch:
+                branch_override = BranchMenuItemAvailability.objects.filter(
+                    branch=branch,
+                    menu_item=mi
+                ).first()
+                if branch_override and not branch_override.is_available:
+                    is_avail = False
+
+            if not is_avail:
                 unavailable_items.append({
                     'menu_item_id': mi.id,
                     'name': mi.name,
@@ -726,11 +739,13 @@ class ReorderView(APIView):
                     'price': float(mi.price),
                     'image': mi.image or '',
                     'selected_options': item.selected_options or [],
+                    'special_notes': item.special_notes or '',
                 })
 
         return Response({
             'restaurant_id': order.restaurant_id,
             'restaurant_name': order.restaurant.name,
+            'branch_id': order.branch_id,
             'items': available_items,
             'unavailable_items': unavailable_items,
         })
