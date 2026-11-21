@@ -40,18 +40,38 @@ def get_firebase_app():
 
 def send_post_delivery_push_notification(order):
     """
-    Automated Push Notification Trigger when order status transitions to DELIVERED.
-    Title: Bon Appétit! 🍕 How was your meal?
-    Body: Your order from {Brand Name} was just delivered! Tell us how everything tasted so we can keep making your experience better. ⭐
+    Automated Push Notification Trigger when order status transitions to DELIVERED (or Picked Up / Served).
+    Adapts title, body, and notification type based on order_type (PICKUP/TAKEAWAY vs DINE_IN vs DELIVERY).
     Data: Deep-linking payload for /order-details/{order_id}?rate=true
     """
     brand_name = order.restaurant.name if order.restaurant else "FoodSphere"
-    title = "Bon Appétit! 🍕 How was your meal?"
-    body = f"Your order from {brand_name} was just delivered! Tell us how everything tasted so we can keep making your experience better. ⭐"
+    disp_id = getattr(order, 'display_order_id', None) or f"#{order.id}"
+    order_type = (getattr(order, 'order_type', None) or 'DELIVERY').upper()
+    is_pickup = order_type in ('PICKUP', 'TAKEAWAY')
+
+    if is_pickup:
+        title = "🛍️ Order Picked Up!"
+        body = f"Order {disp_id} from {brand_name} has been collected. Enjoy your meal! ⭐"
+        notif_type = 'ORDER_PICKED_UP'
+        audit_repr = f"Post-Pickup Push: Order {disp_id}"
+        log_prefix = "Post-Pickup Push"
+    elif order_type == 'DINE_IN':
+        title = "🍽️ Order Served — Bon Appétit!"
+        body = f"Order {disp_id} from {brand_name} has been served. Enjoy your meal! ⭐"
+        notif_type = 'ORDER_SERVED'
+        audit_repr = f"Post-DineIn Push: Order {disp_id}"
+        log_prefix = "Post-DineIn Push"
+    else:
+        title = "Bon Appétit! 🍕 How was your meal?"
+        body = f"Your order from {brand_name} was just delivered! Tell us how everything tasted so we can keep making your experience better. ⭐"
+        notif_type = 'ORDER_DELIVERED'
+        audit_repr = f"Post-Delivery Push: Order #{order.id}"
+        log_prefix = "Post-Delivery Push"
 
     payload_data = {
-        'type': 'ORDER_DELIVERED',
+        'type': notif_type,
         'order_id': str(order.id),
+        'order_type': str(order_type),
         'screen': 'OrderTracking',
         'rate': 'true',
         'restaurant_name': str(brand_name)
@@ -65,7 +85,7 @@ def send_post_delivery_push_notification(order):
             action='create',
             model_name='Notification',
             object_id=order.id or 0,
-            object_repr=f"Post-Delivery Push: Order #{order.id}",
+            object_repr=audit_repr,
             changes={
                 'title': title,
                 'body': body,
@@ -78,7 +98,7 @@ def send_post_delivery_push_notification(order):
 
     app = get_firebase_app()
     if not app:
-        logger.info(f"[FCM Mock/Prepared] Post-Delivery Push for Order #{order.id}: {title} | {body}")
+        logger.info(f"[FCM Mock/Prepared] {log_prefix} for Order #{order.id}: {title} | {body}")
         return False
 
     try:
@@ -90,34 +110,48 @@ def send_post_delivery_push_notification(order):
             topic=topic,
         )
         response = messaging.send(message)
-        logger.info(f"FCM post-delivery push sent for Order #{order.id}: {response}")
+        logger.info(f"FCM post-completion push sent for Order #{order.id}: {response}")
         return True
     except Exception as e:
-        logger.error(f"FCM post-delivery push send failed for Order #{order.id}: {e}")
+        logger.error(f"FCM post-completion push send failed for Order #{order.id}: {e}")
         return False
 
 
 def send_out_for_delivery_push_notification(order):
     """
-    Automated Real-time Push Notification Trigger when order status transitions to OUT_FOR_DELIVERY.
-    Title: 🛵 Your Order is On Its Way!
-    Body: Great news! Your meal from {Brand Name} has been handed over to our delivery partner. Tap to open the app to track your live order or contact your rider directly! 📞
+    Automated Real-time Push Notification Trigger when order status transitions to Stage 3 (OUT_FOR_DELIVERY / READY_FOR_PICKUP).
+    Adapts title, body, and notification type based on order_type (PICKUP/TAKEAWAY vs DELIVERY).
     Data: Deep-linking payload for /order-tracking/{order_id}
     """
     brand_name = order.restaurant.name if order.restaurant else "FoodSphere"
-    title = "🛵 Your Order is On Its Way!"
-    body = f"Great news! Your meal from {brand_name} has been handed over to our delivery partner. Tap to open the app to track your live order or contact your rider directly! 📞"
+    disp_id = getattr(order, 'display_order_id', None) or f"#{order.id}"
+    order_type = (getattr(order, 'order_type', None) or 'DELIVERY').upper()
+    is_pickup = order_type in ('PICKUP', 'TAKEAWAY')
 
     rider_name = order.rider.name if getattr(order, 'rider', None) else ""
     rider_phone = order.rider.phone if getattr(order, 'rider', None) else ""
 
+    if is_pickup:
+        title = "🛍️ Order Ready for Pickup!"
+        body = f"Order {disp_id} from {brand_name} is packed and waiting at the counter."
+        notif_type = 'READY_FOR_PICKUP'
+        audit_repr = f"Ready For Pickup Push: Order {disp_id}"
+        log_prefix = "Ready For Pickup Push"
+    else:
+        title = "🛵 Your Order is On Its Way!"
+        body = f"Great news! Your meal from {brand_name} has been handed over to our delivery partner. Tap to open the app to track your live order or contact your rider directly! 📞"
+        notif_type = 'OUT_FOR_DELIVERY'
+        audit_repr = f"Out For Delivery Push: Order #{order.id}"
+        log_prefix = "Out For Delivery Push"
+
     payload_data = {
-        'type': 'OUT_FOR_DELIVERY',
+        'type': notif_type,
         'order_id': str(order.id),
+        'order_type': str(order_type),
         'screen': 'OrderTracking',
         'restaurant_name': str(brand_name),
-        'rider_name': str(rider_name),
-        'rider_phone': str(rider_phone),
+        'rider_name': str(rider_name) if not is_pickup else "",
+        'rider_phone': str(rider_phone) if not is_pickup else "",
     }
 
     # Log to AdminAuditLog for notification history tracking
@@ -128,7 +162,7 @@ def send_out_for_delivery_push_notification(order):
             action='create',
             model_name='Notification',
             object_id=order.id or 0,
-            object_repr=f"Out For Delivery Push: Order #{order.id}",
+            object_repr=audit_repr,
             changes={
                 'title': title,
                 'body': body,
@@ -141,7 +175,7 @@ def send_out_for_delivery_push_notification(order):
 
     app = get_firebase_app()
     if not app:
-        logger.info(f"[FCM Mock/Prepared] Out For Delivery Push for Order #{order.id}: {title} | {body}")
+        logger.info(f"[FCM Mock/Prepared] {log_prefix} for Order #{order.id}: {title} | {body}")
         return False
 
     try:
@@ -153,10 +187,10 @@ def send_out_for_delivery_push_notification(order):
             topic=topic,
         )
         response = messaging.send(message)
-        logger.info(f"FCM out-for-delivery push sent for Order #{order.id}: {response}")
+        logger.info(f"FCM stage-3 push sent for Order #{order.id}: {response}")
         return True
     except Exception as e:
-        logger.error(f"FCM out-for-delivery push send failed for Order #{order.id}: {e}")
+        logger.error(f"FCM stage-3 push send failed for Order #{order.id}: {e}")
         return False
 
 

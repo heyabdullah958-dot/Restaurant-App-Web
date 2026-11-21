@@ -191,12 +191,18 @@ class OrderListCreateView(generics.ListCreateAPIView):
                         if mp.notification_email
                     ]
                     if branch_emails:
+                        location_label = (
+                            "Pickup Location:" if order.is_pickup_order
+                            else "Table Info:     " if order.order_type == 'DINE_IN'
+                            else "Delivery to:    "
+                        )
                         branch_subject = f"🛵 [Branch Order] Order {disp_order_id} — {order.branch.name} Branch"
                         branch_message = f"""New order received at your branch!
 
 ORDER DETAILS
 ─────────────────────────────
 Order #:     {disp_order_id}
+Type:        {order.get_order_type_display()}
 Branch:      {order.branch.name}
 Restaurant:  {order.restaurant.name}
 Customer:    {customer_name}
@@ -208,7 +214,7 @@ ITEMS ORDERED
 {order_items_text}
 
 TOTAL:       Rs. {order.total}
-Delivery to: {order.delivery_address}
+{location_label} {order.delivery_address}
 
 Special Notes: {order.special_instructions or 'None'}
 ─────────────────────────────
@@ -477,15 +483,19 @@ class OrderDetailView(generics.RetrieveUpdateAPIView):
             if app:
                 from firebase_admin import messaging
                 topic = f"order_{instance.id}"
+                disp_id = instance.display_order_id or f"#{instance.id}"
+                status_label = instance.get_contextual_status_display()
                 message = messaging.Message(
                     notification=messaging.Notification(
-                        title=f"Order #{instance.id} Status: {instance.get_status_display()}",
-                        body=f"Your order status from {instance.restaurant.name} has been updated to {instance.get_status_display()}."
+                        title=f"Order {disp_id} Status: {status_label}",
+                        body=f"Your order from {instance.restaurant.name} is now {status_label}."
                     ),
                     data={
                         'type': 'ORDER_STATUS_UPDATE',
                         'order_id': str(instance.id),
+                        'order_type': str(instance.order_type or 'DELIVERY'),
                         'status': instance.status,
+                        'status_label': status_label,
                         'screen': 'OrderTracking'
                     },
                     topic=topic,

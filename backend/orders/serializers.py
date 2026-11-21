@@ -604,14 +604,18 @@ class OrderCreateSerializer(serializers.ModelSerializer):
 class OrderListSerializer(serializers.ModelSerializer):
     restaurant_name = serializers.CharField(source='restaurant.name', read_only=True)
     restaurant_logo = serializers.SerializerMethodField()
+    status_label = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
-        fields = ('id', 'display_order_id', 'tracking_token', 'restaurant', 'restaurant_name', 'restaurant_logo', 'order_type', 'table_number', 'status', 'total', 'created_at')
-        read_only_fields = ('id', 'display_order_id', 'tracking_token', 'restaurant', 'restaurant_name', 'restaurant_logo', 'order_type', 'table_number', 'status', 'total', 'created_at')
+        fields = ('id', 'display_order_id', 'tracking_token', 'restaurant', 'restaurant_name', 'restaurant_logo', 'order_type', 'table_number', 'status', 'status_label', 'total', 'created_at')
+        read_only_fields = ('id', 'display_order_id', 'tracking_token', 'restaurant', 'restaurant_name', 'restaurant_logo', 'order_type', 'table_number', 'status', 'status_label', 'total', 'created_at')
 
     def get_restaurant_logo(self, obj):
         return build_absolute_image_url(obj.restaurant.logo, self.context)
+
+    def get_status_label(self, obj):
+        return obj.get_contextual_status_display()
 
 
 class AdminOrderListSerializer(serializers.ModelSerializer):
@@ -621,6 +625,7 @@ class AdminOrderListSerializer(serializers.ModelSerializer):
     rider = BranchRiderSerializer(read_only=True)
     rider_id = serializers.PrimaryKeyRelatedField(queryset=BranchRider.objects.all(), source='rider', required=False, allow_null=True)
     items = OrderItemSerializer(many=True, read_only=True)
+    status_label = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
@@ -630,7 +635,7 @@ class AdminOrderListSerializer(serializers.ModelSerializer):
             'rider', 'rider_id',
             'guest_name', 'guest_phone',
             'order_type', 'table_number',
-            'status', 'payment_method',
+            'status', 'status_label', 'payment_method',
             'cod_settled', 'cod_settled_at',
             'delivery_address', 'delivery_lat', 'delivery_lng',
             'subtotal', 'delivery_fee', 'discount', 'total',
@@ -645,6 +650,9 @@ class AdminOrderListSerializer(serializers.ModelSerializer):
     def get_branch_id(self, obj):
         return obj.branch.id if obj.branch else None
 
+    def get_status_label(self, obj):
+        return obj.get_contextual_status_display()
+
 
 class OrderDetailSerializer(serializers.ModelSerializer):
     items = OrderItemSerializer(many=True, read_only=True)
@@ -656,21 +664,26 @@ class OrderDetailSerializer(serializers.ModelSerializer):
         required=False,
         allow_null=True
     )
+    status_label = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
         fields = (
-            'id', 'display_order_id', 'tracking_token', 'restaurant', 'rider', 'rider_id', 'guest_name', 'guest_phone', 'order_type', 'table_number', 'status', 'payment_method',
+            'id', 'display_order_id', 'tracking_token', 'restaurant', 'rider', 'rider_id', 'guest_name', 'guest_phone', 'order_type', 'table_number', 'status', 'status_label', 'payment_method',
             'cod_settled', 'cod_settled_at',
             'delivery_address', 'delivery_lat', 'delivery_lng', 'subtotal', 'delivery_fee',
             'discount', 'total', 'special_instructions', 'items', 'created_at', 'updated_at'
         )
         read_only_fields = (
             'id', 'display_order_id', 'tracking_token', 'restaurant',
+            'status_label',
             'subtotal', 'delivery_fee', 'discount', 'total',
             'cod_settled', 'cod_settled_at', 'payment_method',
             'created_at', 'updated_at'
         )
+
+    def get_status_label(self, obj):
+        return obj.get_contextual_status_display()
 
     def validate(self, attrs):
         # State transition validation (lock delivered orders / block invalid cancellations)
@@ -680,12 +693,13 @@ class OrderDetailSerializer(serializers.ModelSerializer):
                 current_status = self.instance.status
                 if current_status == 'delivered':
                     raise serializers.ValidationError(
-                        f"This order has already been delivered. You cannot change its status from '{current_status}' to '{new_status}'."
+                        f"This order has already been {self.instance.get_contextual_status_display().lower()}. You cannot change its status from '{current_status}' to '{new_status}'."
                     )
-                if new_status == 'cancelled' and current_status in ['out_for_delivery', 'delivered']:
-                    raise serializers.ValidationError(
-                        f"This order is already {current_status.replace('_', ' ')}. You cannot cancel it now."
-                    )
+                if new_status == 'cancelled' and current_status == 'out_for_delivery':
+                    if not self.instance.is_pickup_order:
+                        raise serializers.ValidationError(
+                            "This order is already out for delivery. You cannot cancel it now."
+                        )
         return attrs
 
     def update(self, instance, validated_data):

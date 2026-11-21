@@ -266,6 +266,19 @@ class Order(models.Model):
 
 
 
+    @property
+    def is_pickup_order(self):
+        return getattr(self, 'order_type', 'DELIVERY') in ('PICKUP', 'TAKEAWAY')
+
+    def get_contextual_status_display(self):
+        if self.status == 'out_for_delivery' and self.is_pickup_order:
+            return 'Ready for Pickup'
+        if self.status == 'delivered' and self.is_pickup_order:
+            return 'Picked Up'
+        if self.status == 'delivered' and getattr(self, 'order_type', None) == 'DINE_IN':
+            return 'Served'
+        return self.get_status_display()
+
     def __str__(self):
         disp = self.display_order_id or f"#{self.id or self.pk or 'new'}"
         rname = self.restaurant.name if self.restaurant else 'Unknown'
