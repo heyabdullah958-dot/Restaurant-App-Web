@@ -38,3 +38,11 @@ class PasswordResetRateThrottle(AnonRateThrottle):
     """
     rate = '10/hour'
 
+
+class GoogleAuthThrottle(AnonRateThrottle):
+    """
+    Protects server-side Google ID token verification against automated spam.
+    Limits to 60 requests per IP per hour.
+    """
+    rate = '60/hour'
+

@@ -577,6 +577,20 @@ PAYFAST_HOST = 'sandbox.payfast.co.za' if PAYFAST_IS_SANDBOX else 'www.payfast.c
 # ─────────────────────────────────────────────────────────
 FCM_SERVICE_ACCOUNT_JSON = os.environ.get('FCM_SERVICE_ACCOUNT_JSON', '')
 
+# ─────────────────────────────────────────────────────────
+# GOOGLE SIGN-IN — Server-side ID Token Verification
+# Set GOOGLE_WEB_CLIENT_ID in Heroku/Render environment variables
+# ─────────────────────────────────────────────────────────
+GOOGLE_WEB_CLIENT_ID = config('GOOGLE_WEB_CLIENT_ID', default='').strip()
+_google_extra_ids = [
+    cid.strip()
+    for cid in config('GOOGLE_ALLOWED_CLIENT_IDS', default='').split(',')
+    if cid.strip()
+]
+GOOGLE_ALLOWED_CLIENT_IDS = list(dict.fromkeys(
+    ([GOOGLE_WEB_CLIENT_ID] if GOOGLE_WEB_CLIENT_ID else []) + _google_extra_ids
+))
+
 # RIDER WHATSAPP DISPATCH NUMBER
 RIDER_WHATSAPP = os.environ.get('RIDER_WHATSAPP_NUMBER', '923000000000')
 

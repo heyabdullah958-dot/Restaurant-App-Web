@@ -5,6 +5,7 @@ class User(AbstractUser):
     phone = models.CharField(max_length=20, blank=True, null=True)
     profile_photo = models.ImageField(upload_to='profiles/', blank=True, null=True)
     loyalty_points = models.IntegerField(default=0)
+    google_sub = models.CharField(max_length=255, unique=True, null=True, blank=True, db_index=True)
     is_guest = models.BooleanField(default=False, db_index=True)
     must_change_password = models.BooleanField(default=False)
     password_changed_at = models.DateTimeField(null=True, blank=True)

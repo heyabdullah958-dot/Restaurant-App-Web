@@ -1,5 +1,5 @@
 from django.urls import path
-from .views import UserRegisterView, GuestAuthView, UserProfileView, LoyaltyHistoryView, CustomTokenObtainPairView, CustomTokenRefreshView, LogoutView, ChangeOwnPasswordView, ForgotPasswordView, ResetPasswordConfirmView
+from .views import UserRegisterView, GuestAuthView, GoogleAuthView, UserProfileView, LoyaltyHistoryView, CustomTokenObtainPairView, CustomTokenRefreshView, LogoutView, ChangeOwnPasswordView, ForgotPasswordView, ResetPasswordConfirmView
 from .admin_views import AdminCustomerListView, AdminCustomerLoyaltyView, AdminCustomerDetailView, AdminManagerListView, AdminManagerChangePasswordView, AdminManagerCreateView, AdminBranchListView, UserFirstPasswordChangeView
 from config.analytics_views import PlatformAnalyticsView, RestaurantAnalyticsView
 from config.notification_views import SendNotificationView, NotificationHistoryView
@@ -8,6 +8,7 @@ urlpatterns = [
     # Auth endpoints
     path('auth/register/', UserRegisterView.as_view(), name='auth_register'),
     path('auth/login/', CustomTokenObtainPairView.as_view(), name='auth_login'),
+    path('auth/google/', GoogleAuthView.as_view(), name='auth_google'),
     path('auth/guest/', GuestAuthView.as_view(), name='auth_guest'),
     path('auth/refresh/', CustomTokenRefreshView.as_view(), name='auth_refresh'),
 
