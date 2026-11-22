@@ -92,18 +92,24 @@ class Command(BaseCommand):
                     'name': "DHA Phase 1",
                     'address': "F9JW+R3G, Sector H Dha Phase 1, Lahore, Pakistan",
                     'phone': "03257217221",
+                    'latitude': 31.4745,
+                    'longitude': 74.3855,
                     'area_keywords': DHA_KEYWORDS
                 },
                 {
                     'name': "Johar Town",
                     'address': "Block R2, 256 / A, Near Shaukat Khanum Hospital Rd, Block R 2 Phase 2 Johar Town, Lahore, 54000, Pakistan",
                     'phone': "03269946142",
+                    'latitude': 31.4690,
+                    'longitude': 74.2917,
                     'area_keywords': JOHAR_TOWN_KEYWORDS
                 },
                 {
                     'name': "Lake City",
                     'address': "C 4-6 plaza Number, business bay, M1, Block M 1 Lake City, Lahore, 54000, Pakistan",
                     'phone': "03244441735",
+                    'latitude': 31.3650,
+                    'longitude': 74.2480,
                     'area_keywords': LAKE_CITY_KEYWORDS
                 }
             ],
@@ -112,6 +118,8 @@ class Command(BaseCommand):
                     'name': "Gulberg III",
                     'address': "65, Block D1 Gulberg III, Lahore, Pakistan",
                     'phone': "03212784841",
+                    'latitude': 31.5150,
+                    'longitude': 74.3450,
                     'area_keywords': GULBERG_KEYWORDS
                 }
             ],
