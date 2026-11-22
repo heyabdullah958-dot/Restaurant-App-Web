@@ -71,12 +71,12 @@ class Command(BaseCommand):
                     'area_keywords': LAKE_CITY_KEYWORDS
                 },
                 {
-                    'name': "Mozang Chungi",
-                    'address': "16-B Temple Road, Shoukat Plaza, Mozang Chungi, Lahore",
+                    'name': "Johar Town",
+                    'address': "PIA Road, Hakim Chowk, Johar Town, Lahore",
                     'phone': "0327-4945947",
-                    'latitude': 31.5577696,
-                    'longitude': 74.3173073,
-                    'area_keywords': MOZANG_KEYWORDS
+                    'latitude': 31.4690,
+                    'longitude': 74.2917,
+                    'area_keywords': JOHAR_TOWN_KEYWORDS
                 },
                 {
                     'name': "Baghbanpura",

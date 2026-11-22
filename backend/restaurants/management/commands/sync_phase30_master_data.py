@@ -83,12 +83,15 @@ class Command(BaseCommand):
             updated_brands += 1
             self.stdout.write(f"Updated brand '{rest.name}' ({slug}) -> {fields}")
 
-        # 2. Rename Tandoori Stop 'Mozang Chungi' -> 'Johar Town'
+        # 2. Rename Tandoori Stop 'Mozang Chungi' -> 'Johar Town' (deduplicating cleanly if both exist)
         ts = Restaurant.objects.filter(slug__iexact='tandooristoppk').first()
         renamed_branches = 0
         if ts:
-            mozang_branches = Branch.objects.filter(restaurant=ts, name__icontains='Mozang')
-            for br in mozang_branches:
+            jt_branch = Branch.objects.filter(restaurant=ts, name__iexact='Johar Town').first()
+            mozang_branches = list(Branch.objects.filter(restaurant=ts, name__icontains='Mozang'))
+
+            if not jt_branch and mozang_branches:
+                br = mozang_branches[0]
                 br.name = 'Johar Town'
                 br.address = 'PIA Road, Hakim Chowk, Johar Town, Lahore'
                 br.phone = '0327-4945947'
@@ -97,8 +100,32 @@ class Command(BaseCommand):
                 br.area_keywords = JOHAR_TOWN_KEYWORDS
                 br.is_active = True
                 br.save()
+                jt_branch = br
+                mozang_branches = mozang_branches[1:]
                 renamed_branches += 1
                 self.stdout.write(f"Renamed branch #{br.id} -> 'Johar Town'")
+
+            # Re-point any leftover duplicate Mozang Chungi records into Johar Town cleanly
+            if jt_branch and mozang_branches:
+                from orders.models import Order, CashSettlementLog
+                from restaurants.models import BranchRider, BranchMenuItemAvailability
+                from users.models import ManagerProfile
+                from promotions.models import Coupon, FlashDeal
+
+                for dup in mozang_branches:
+                    Order.objects.filter(branch=dup).update(branch=jt_branch)
+                    CashSettlementLog.objects.filter(branch=dup).update(branch=jt_branch)
+                    ManagerProfile.objects.filter(branch=dup).update(branch=jt_branch)
+                    Coupon.objects.filter(branch=dup).update(branch=jt_branch)
+                    FlashDeal.objects.filter(branch=dup).update(branch=jt_branch)
+                    for r in BranchRider.objects.filter(branch=dup):
+                        if not BranchRider.objects.filter(branch=jt_branch, phone=r.phone).exists():
+                            r.branch = jt_branch
+                            r.save(update_fields=['branch'])
+                    BranchMenuItemAvailability.objects.filter(branch=dup).delete()
+                    dup_id = dup.id
+                    dup.delete()
+                    self.stdout.write(f"Merged and removed duplicate Mozang Chungi branch #{dup_id} into #{jt_branch.id}")
 
         # 3. Convert missing or external Unsplash reel thumbnails to Cloudinary frame-0 JPEGs
         updated_reels = 0
