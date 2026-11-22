@@ -140,7 +140,11 @@ class FlashDealListCreateView(generics.ListCreateAPIView):
         if branch_id:
             qs = qs.filter(branch_id=branch_id)
         if order_mode:
-            qs = qs.filter(order_mode__in=[order_mode, 'ALL'])
+            mode_upper = order_mode.upper()
+            if mode_upper in ('PICKUP', 'TAKEAWAY'):
+                qs = qs.filter(order_mode__in=['PICKUP', 'TAKEAWAY', 'ALL'])
+            else:
+                qs = qs.filter(order_mode__in=[mode_upper, 'ALL'])
         return qs
 
     def perform_create(self, serializer):
@@ -176,12 +180,16 @@ class ActiveFlashDealsView(generics.ListAPIView):
             qs = qs.filter(Q(branch_id=branch_id) | Q(branch__isnull=True))
 
         if order_mode:
-            qs = qs.filter(order_mode__in=[order_mode, 'ALL'])
+            mode_upper = order_mode.upper()
+            if mode_upper in ('PICKUP', 'TAKEAWAY'):
+                qs = qs.filter(order_mode__in=['PICKUP', 'TAKEAWAY', 'ALL'])
+            else:
+                qs = qs.filter(order_mode__in=[mode_upper, 'ALL'])
         elif is_dine_in_only is not None:
             if is_dine_in_only.lower() in ['true', '1']:
                 qs = qs.filter(order_mode='DINE_IN')
             elif is_dine_in_only.lower() in ['false', '0']:
-                qs = qs.filter(order_mode__in=['ALL', 'DELIVERY'])
+                qs = qs.filter(order_mode__in=['ALL', 'DELIVERY', 'PICKUP', 'TAKEAWAY'])
 
         # Filter in Python for exact timezone/midnight-rollover/redemption active check
         active_deals = [d for d in qs if d.is_currently_active()]

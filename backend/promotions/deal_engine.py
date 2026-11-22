@@ -83,7 +83,11 @@ def resolve_active_deal_for_item(menu_item, order_mode='ALL', branch_id=None, cu
                 continue
 
         if deal.order_mode != 'ALL' and order_mode != 'ALL':
-            if deal.order_mode != order_mode:
+            req_mode = str(order_mode or '').upper()
+            deal_mode = str(deal.order_mode or '').upper()
+            if req_mode in ('PICKUP', 'TAKEAWAY') and deal_mode in ('PICKUP', 'TAKEAWAY'):
+                pass
+            elif deal_mode != req_mode:
                 continue
 
         # 2. Item Scope Check

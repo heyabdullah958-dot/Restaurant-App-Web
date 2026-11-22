@@ -68,7 +68,8 @@ class FlashDeal(AuditLogMixin, models.Model):
     ]
     ORDER_MODES = [
         ('ALL', 'All Order Modes'),
-        ('DELIVERY', 'Delivery & Takeaway Only'),
+        ('DELIVERY', 'Delivery Only'),
+        ('PICKUP', 'Pickup / Takeaway Only'),
         ('DINE_IN', 'Dine-In Exclusive'),
     ]
     ITEM_SCOPES = [

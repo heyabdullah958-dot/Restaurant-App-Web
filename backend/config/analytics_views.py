@@ -83,6 +83,10 @@ class PlatformAnalyticsView(APIView):
             'avg_order': float(r['avg_order'] or 0),
         } for r in restaurant_stats]
 
+        restaurant_breakdown.sort(
+            key=lambda r: (-r['revenue_30d'], -r['orders_30d'], -r['revenue_all_time'], (r['name'] or '').lower())
+        )
+
         # Order status breakdown (active restaurants only)
         status_counts = Order.objects.filter(restaurant__is_active=True).values('status').annotate(count=Count('id'))
         status_map_db = {item['status']: item['count'] for item in status_counts}

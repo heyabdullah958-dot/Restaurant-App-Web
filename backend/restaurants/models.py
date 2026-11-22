@@ -132,6 +132,9 @@ class MenuItem(models.Model):
     preparation_time = models.IntegerField(default=15) # in minutes
     options = models.JSONField(default=list, blank=True)
 
+    class Meta:
+        ordering = ['id']
+
     def __str__(self):
         return f"{self.category.name} - {self.name}"
 

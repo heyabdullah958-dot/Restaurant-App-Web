@@ -200,10 +200,8 @@ class SendNotificationView(APIView):
     permission_classes = [IsAdminUser]
 
     def post(self, request):
-        from firebase_admin import messaging
-
-        title = request.data.get('title', '')
-        body = request.data.get('body', '')
+        title = request.data.get('title', '').strip()
+        body = request.data.get('body', '').strip()
         target = request.data.get('target', 'all')
 
         if not title or not body:
@@ -226,51 +224,112 @@ class SendNotificationView(APIView):
             except (ValueError, TypeError):
                 return Response({'error': 'target must be "all" or a restaurant ID integer'}, status=400)
 
+        # Always persist broadcast to AdminAuditLog so dispatch history & live Customer App in-app feed work
+        audit_log = None
+        try:
+            from config.models import AdminAuditLog
+            audit_log = AdminAuditLog.objects.create(
+                user=request.user,
+                action='create',
+                model_name='Notification',
+                object_id=0,
+                object_repr=f"Notification: {title}",
+                changes={'title': title, 'body': body, 'target': str(target), 'topic': topic, 'message_id': ''},
+                ip_address=request.META.get('REMOTE_ADDR'),
+            )
+        except Exception as audit_err:
+            logger.error(f"Failed to log notification creation: {audit_err}")
+
         app = get_firebase_app()
         if not app:
+            msg_id = f"in_app_{audit_log.id if audit_log else 'queued'}"
+            if audit_log:
+                audit_log.changes['message_id'] = msg_id
+                audit_log.changes['delivery_mode'] = 'in_app_feed'
+                audit_log.save(update_fields=['changes'])
+            logger.info(f"[FCM In-App Fallback] Broadcast recorded for topic '{topic}': {title}")
             return Response({
-                'error': 'FCM_SERVICE_ACCOUNT_JSON not configured.',
-                'hint': 'Add Firebase service account JSON to Render environment variables.',
-                'status': 'not_configured'
-            }, status=501)
-
-        message = messaging.Message(
-            notification=messaging.Notification(title=title, body=body),
-            data={
-                'click_action': 'FLUTTER_NOTIFICATION_CLICK',
-                'sent_by': str(request.user.username),
-                'target': str(target),
-            },
-            topic=topic,
-        )
+                'success': True,
+                'topic': topic,
+                'title': title,
+                'delivery_mode': 'in_app_feed',
+                'message': 'Broadcast published to live in-app notification feed (FCM credentials optional).',
+                'message_id': msg_id,
+            })
 
         try:
+            from firebase_admin import messaging
+            message = messaging.Message(
+                notification=messaging.Notification(title=title, body=body),
+                data={
+                    'click_action': 'FLUTTER_NOTIFICATION_CLICK',
+                    'sent_by': str(request.user.username),
+                    'target': str(target),
+                },
+                topic=topic,
+            )
             response = messaging.send(message)
-            
-            # Log notification to audit log so history page shows it
-            try:
-                from config.models import AdminAuditLog
-                AdminAuditLog.objects.create(
-                    user=request.user,
-                    action='create',
-                    model_name='Notification',
-                    object_id=0,
-                    object_repr=f"Notification: {title}",
-                    changes={'title': title, 'body': body, 'target': str(target), 'message_id': response},
-                    ip_address=request.META.get('REMOTE_ADDR'),
-                )
-            except Exception as audit_err:
-                logger.error(f"Failed to log notification creation: {audit_err}")
+            if audit_log:
+                audit_log.changes['message_id'] = response
+                audit_log.changes['delivery_mode'] = 'fcm_and_in_app'
+                audit_log.save(update_fields=['changes'])
 
             return Response({
                 'success': True,
                 'topic': topic,
                 'title': title,
+                'delivery_mode': 'fcm_and_in_app',
                 'message_id': response,
             })
         except Exception as e:
-            logger.error(f"FCM send failed: {e}")
-            return Response({'error': str(e)}, status=500)
+            logger.error(f"FCM send failed, falling back to in-app feed: {e}")
+            msg_id = f"in_app_{audit_log.id if audit_log else 'queued'}"
+            if audit_log:
+                audit_log.changes['message_id'] = msg_id
+                audit_log.changes['delivery_mode'] = 'in_app_feed'
+                audit_log.save(update_fields=['changes'])
+            return Response({
+                'success': True,
+                'topic': topic,
+                'title': title,
+                'delivery_mode': 'in_app_feed',
+                'message_id': msg_id,
+                'warning': str(e),
+            })
+
+
+class PublicBroadcastListView(APIView):
+    """
+    GET /api/notifications/broadcasts/
+    Public read-only feed of recent admin marketing broadcasts for Customer App in-app notifications.
+    Excludes per-order notifications (object_id > 0).
+    """
+    permission_classes = []
+
+    def get(self, request):
+        from config.models import AdminAuditLog
+        logs = (
+            AdminAuditLog.objects.filter(
+                action='create',
+                model_name='Notification',
+                object_id=0,
+            )
+            .order_by('-timestamp')[:10]
+        )
+        return Response({
+            'success': True,
+            'results': [
+                {
+                    'id': f"broadcast_{log.id}",
+                    'title': (log.changes or {}).get('title', ''),
+                    'body': (log.changes or {}).get('body', ''),
+                    'target': (log.changes or {}).get('target', 'all'),
+                    'created_at': log.timestamp.isoformat() if log.timestamp else None,
+                }
+                for log in logs
+                if (log.changes or {}).get('title') and (log.changes or {}).get('body')
+            ],
+        })
 
 
 class NotificationHistoryView(APIView):
