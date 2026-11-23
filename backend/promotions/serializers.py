@@ -148,6 +148,21 @@ class CouponSerializer(serializers.ModelSerializer):
         if min_subtotal is not None and min_subtotal < 0:
             raise serializers.ValidationError({"min_subtotal": "Minimum subtotal cannot be negative."})
 
+        if 'usage_limit' in data or self.instance is None:
+            usage_limit = data.get('usage_limit', getattr(self.instance, 'usage_limit', None))
+            if usage_limit is not None and usage_limit < 0:
+                raise serializers.ValidationError({"usage_limit": "Usage limit cannot be negative (use 0 for unlimited)."})
+
+        if 'per_user_limit' in data or self.instance is None:
+            per_user_limit = data.get('per_user_limit', getattr(self.instance, 'per_user_limit', None))
+            if per_user_limit is not None and per_user_limit < 1:
+                raise serializers.ValidationError({"per_user_limit": "Per-user limit must be at least 1."})
+
+        if 'max_discount' in data or self.instance is None:
+            max_discount = data.get('max_discount', getattr(self.instance, 'max_discount', None))
+            if max_discount is not None and max_discount < 0:
+                raise serializers.ValidationError({"max_discount": "Max discount cannot be negative."})
+
         valid_from = data.get('valid_from', getattr(self.instance, 'valid_from', None))
         valid_to = data.get('valid_to', getattr(self.instance, 'valid_to', None))
         if valid_from and valid_to and valid_to < valid_from:

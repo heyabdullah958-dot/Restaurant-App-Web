@@ -344,10 +344,10 @@ class ForgotPasswordView(APIView):
         else:
             reset_link = f"https://foodsphere-admin.pages.dev/reset-password?uid={uid}&token={token}"
         
-        subject = "Reset Your FoodSphere Password"
+        subject = "Reset Your GetFood Password"
         message = f"""Hi {user.username},
 
-We received a request to reset the password for your FoodSphere account.
+We received a request to reset the password for your GetFood account.
 Please click the link below to set a new password:
 
 {reset_link}
@@ -355,14 +355,14 @@ Please click the link below to set a new password:
 If you did not request this, you can safely ignore this email.
 
 Best regards,
-The FoodSphere Team
+The GetFood Team
 """
         
         try:
             send_mail(
                 subject,
                 message,
-                settings.DEFAULT_FROM_EMAIL or 'foodsphere.support@gmail.com',
+                settings.DEFAULT_FROM_EMAIL or 'support@getfoodpk.com',
                 [email],
                 fail_silently=False,
             )

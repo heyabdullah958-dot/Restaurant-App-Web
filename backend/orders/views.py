@@ -1,5 +1,6 @@
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from django.db.models import Q
 from rest_framework import generics, permissions, status
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
@@ -144,16 +145,51 @@ class OrderListCreateView(generics.ListCreateAPIView):
             restaurant_id = self.request.query_params.get('restaurant_id') or self.request.query_params.get('tenant_id')
             branch_id = self.request.query_params.get('branch_id')
             if restaurant_id:
-                if str(restaurant_id).isdigit():
-                    queryset = queryset.filter(restaurant_id=int(restaurant_id))
+                r_val = str(restaurant_id).strip()
+                if r_val.isascii() and r_val.isdigit():
+                    queryset = queryset.filter(restaurant_id=int(r_val))
                 else:
-                    queryset = queryset.filter(restaurant__slug=restaurant_id)
+                    queryset = queryset.filter(restaurant__slug=r_val)
             if branch_id:
-                if str(branch_id).isdigit():
-                    queryset = queryset.filter(branch_id=int(branch_id))
+                b_val = str(branch_id).strip()
+                if b_val.isascii() and b_val.isdigit():
+                    queryset = queryset.filter(branch_id=int(b_val))
                 else:
-                    queryset = queryset.filter(branch__slug=branch_id)
-                
+                    queryset = queryset.filter(branch__name__iexact=b_val)
+
+        # Optional query parameter filters applied after tenant scoping
+        status_param = (self.request.query_params.get('status') or '').strip()
+        if status_param and status_param.lower() != 'all':
+            if status_param.lower() == 'active':
+                queryset = queryset.filter(
+                    status__in=['pending', 'received', 'preparing', 'out_for_delivery']
+                )
+            else:
+                statuses = [s.strip().lower() for s in status_param.split(',') if s.strip()]
+                if statuses:
+                    queryset = queryset.filter(status__in=statuses)
+
+        order_type_param = (self.request.query_params.get('order_type') or '').strip()
+        if order_type_param and order_type_param.upper() != 'ALL':
+            ot = order_type_param.upper()
+            if ot in ('PICKUP', 'TAKEAWAY'):
+                queryset = queryset.filter(order_type__in=['PICKUP', 'TAKEAWAY'])
+            else:
+                queryset = queryset.filter(order_type=ot)
+
+        search_param = (self.request.query_params.get('search') or '').strip()
+        if search_param:
+            q_obj = (
+                Q(display_order_id__icontains=search_param)
+                | Q(guest_name__icontains=search_param)
+                | Q(guest_phone__icontains=search_param)
+                | Q(restaurant__name__icontains=search_param)
+            )
+            cleaned_id = search_param.lstrip('#')
+            if cleaned_id.isascii() and cleaned_id.isdigit():
+                q_obj = q_obj | Q(id=int(cleaned_id))
+            queryset = queryset.filter(q_obj)
+
         return queryset
 
     def create(self, request, *args, **kwargs):
@@ -223,7 +259,7 @@ Placed at: {order.created_at.strftime('%d %b %Y, %I:%M %p')}
 Log in to admin panel to update status:
 https://foodsphere-admin.pages.dev
 
-— FoodSphere Platform
+— GetFood Partner Platform
 """
 
                 # 2. Restaurant Manager Email Payload
@@ -235,7 +271,7 @@ https://foodsphere-admin.pages.dev
                 ).exclude(manager_profile__isnull=False)
                 rest_emails = [u.email for u in rest_managers if u.email]
                 if not rest_emails:
-                    rest_emails = [f"manager.{order.restaurant.slug}@foodsphere.com"]
+                    rest_emails = [f"manager.{order.restaurant.slug}@getfoodpk.com"]
 
                 rest_subject = f"📊 [Restaurant Summary] Order {disp_order_id} — {order.restaurant.name}"
                 rest_message = f"""New order placed across {order.restaurant.name}!
@@ -250,10 +286,10 @@ Total:       Rs. {order.total}
 Payment:     {order.get_payment_method_display()}
 Placed at:   {order.created_at.strftime('%d %b %Y, %I:%M %p')}
 ─────────────────────────────
-Log in to FoodSphere Admin Panel:
+Log in to GetFood Partner Portal:
 https://foodsphere-admin.pages.dev
 
-— FoodSphere Platform
+— GetFood Partner Platform
 """
 
                 _notification_executor.submit(
@@ -301,9 +337,10 @@ class OrderTrackView(APIView):
         try:
             if pk:
                 from django.db.models import Q
-                query = Q(display_order_id__iexact=str(pk).strip())
-                if str(pk).isdigit():
-                    query |= Q(pk=int(pk))
+                pk_str = str(pk).strip()
+                query = Q(display_order_id__iexact=pk_str)
+                if pk_str.isascii() and pk_str.isdigit():
+                    query |= Q(pk=int(pk_str))
                 order = Order.objects.select_related('restaurant', 'branch', 'rider__branch__restaurant').prefetch_related('items__menu_item').filter(query).order_by('-id').first()
                 if not order:
                     return Response({'success': False, 'message': 'Order not found'}, status=status.HTTP_404_NOT_FOUND)
@@ -388,9 +425,10 @@ class OrderDetailView(generics.RetrieveUpdateAPIView):
         pk = self.kwargs.get('pk')
         from django.db.models import Q
         from rest_framework.generics import get_object_or_404
-        query = Q(display_order_id__iexact=str(pk).strip())
-        if str(pk).isdigit():
-            query |= Q(pk=int(pk))
+        pk_str = str(pk).strip()
+        query = Q(display_order_id__iexact=pk_str)
+        if pk_str.isascii() and pk_str.isdigit():
+            query |= Q(pk=int(pk_str))
         
         obj = get_object_or_404(queryset, query)
         self.check_object_permissions(self.request, obj)
@@ -574,9 +612,10 @@ class OrderAssignRiderView(APIView):
 
     def post(self, request, pk):
         from django.db.models import Q
-        query = Q(display_order_id__iexact=str(pk).strip())
-        if str(pk).isdigit():
-            query |= Q(pk=int(pk))
+        pk_str = str(pk).strip()
+        query = Q(display_order_id__iexact=pk_str)
+        if pk_str.isascii() and pk_str.isdigit():
+            query |= Q(pk=int(pk_str))
         
         order = Order.objects.select_related('restaurant', 'branch', 'rider').filter(query).order_by('-id').first()
         if not order:

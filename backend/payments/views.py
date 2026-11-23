@@ -208,7 +208,7 @@ class CreateStripePaymentIntentView(APIView):
                     'price_data': {
                         'currency': 'pkr',
                         'product_data': {
-                            'name': f"FoodSphere Order #{order.id}",
+                            'name': f"GetFood Order #{order.id}",
                         },
                         'unit_amount': int(round(order.total)),  # PKR is zero-decimal in Stripe
                     },
@@ -478,7 +478,7 @@ class StripeSuccessLandingView(APIView):
         <!DOCTYPE html>
         <html>
         <head>
-            <title>Payment Successful - FoodSphere</title>
+            <title>Payment Successful - GetFood</title>
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <style>
                 body {{
@@ -572,7 +572,7 @@ class StripeCancelLandingView(APIView):
         <!DOCTYPE html>
         <html>
         <head>
-            <title>Payment Cancelled - FoodSphere</title>
+            <title>Payment Cancelled - GetFood</title>
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <style>
                 body {{
@@ -704,10 +704,10 @@ class CreatePayFastPaymentView(APIView):
                 'cancel_url': f"{host}/api/payments/payfast/cancel/?order_id={order.id}",
                 'notify_url': f"{host}/api/payments/payfast/notify/",
                 'name_first': order.guest_name or (order.user.username if order.user else 'Guest'),
-                'email_address': order.user.email if (order.user and order.user.email) else 'guest@foodsphere.com',
+                'email_address': order.user.email if (order.user and order.user.email) else 'guest@getfoodpk.com',
                 'm_payment_id': str(payment.id),
                 'amount': "%.2f" % order.total,
-                'item_name': f"FoodSphere Order #{order.id}"
+                'item_name': f"GetFood Order #{order.id}"
             }
 
             # Generate security signature
@@ -830,7 +830,7 @@ class PayFastSuccessLandingView(APIView):
         <!DOCTYPE html>
         <html>
         <head>
-            <title>Payment Successful - FoodSphere</title>
+            <title>Payment Successful - GetFood</title>
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <style>
                 body {{
@@ -924,7 +924,7 @@ class PayFastCancelLandingView(APIView):
         <!DOCTYPE html>
         <html>
         <head>
-            <title>Payment Cancelled - FoodSphere</title>
+            <title>Payment Cancelled - GetFood</title>
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <style>
                 body {{

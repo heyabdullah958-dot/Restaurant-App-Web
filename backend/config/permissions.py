@@ -1,5 +1,5 @@
 """
-Custom DRF Permissions for FoodSphere Platform
+Custom DRF Permissions for GetFood Platform
 Strict Multi-Tenant Scoping & Role-Based Access Control (RBAC)
 """
 from rest_framework import permissions

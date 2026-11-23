@@ -641,8 +641,10 @@ class AdminOrderListSerializer(serializers.ModelSerializer):
             'subtotal', 'delivery_fee', 'discount', 'total',
             'special_instructions',
             'items',
+            'dispatched_at', 'delivered_at',
             'created_at', 'updated_at',
         )
+        read_only_fields = ('dispatched_at', 'delivered_at', 'created_at', 'updated_at')
 
     def get_branch_name(self, obj):
         return obj.branch.name if obj.branch else None
@@ -672,14 +674,15 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             'id', 'display_order_id', 'tracking_token', 'restaurant', 'rider', 'rider_id', 'guest_name', 'guest_phone', 'order_type', 'table_number', 'status', 'status_label', 'payment_method',
             'cod_settled', 'cod_settled_at',
             'delivery_address', 'delivery_lat', 'delivery_lng', 'subtotal', 'delivery_fee',
-            'discount', 'total', 'special_instructions', 'items', 'created_at', 'updated_at'
+            'discount', 'total', 'special_instructions', 'items',
+            'dispatched_at', 'delivered_at', 'created_at', 'updated_at'
         )
         read_only_fields = (
             'id', 'display_order_id', 'tracking_token', 'restaurant',
             'status_label',
             'subtotal', 'delivery_fee', 'discount', 'total',
             'cod_settled', 'cod_settled_at', 'payment_method',
-            'created_at', 'updated_at'
+            'dispatched_at', 'delivered_at', 'created_at', 'updated_at'
         )
 
     def get_status_label(self, obj):

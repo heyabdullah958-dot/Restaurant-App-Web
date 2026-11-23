@@ -77,7 +77,7 @@ def root_view(request):
     Root API endpoint welcome message.
     """
     return JsonResponse({
-        'name': 'FoodSphere REST API Backend',
+        'name': 'GetFood REST API Backend',
         'status': 'Online',
         'health_check': '/health/',
         'version': '1.0.0',

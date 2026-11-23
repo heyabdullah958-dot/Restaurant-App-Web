@@ -1,10 +1,10 @@
-# 🍽️ FoodSphere API Documentation
+# 🍽️ GetFood API Documentation
 
-This document describes the REST API endpoints and integration patterns for the FoodSphere platform backend.
+This document describes the REST API endpoints and integration patterns for the GetFood platform backend.
 
 ## Base URL
 - **Local Development:** `http://localhost:8000`
-- **Production:** `https://api.foodsphere.com` (TBD)
+- **Production:** `https://getfoodpk-fd9b20442fcf.herokuapp.com`
 
 ---
 

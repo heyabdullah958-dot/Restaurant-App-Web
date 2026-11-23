@@ -1,9 +1,13 @@
 """
-Admin Customer Management Views — FoodSphere
-API endpoints for the React admin dashboard's Customer Management view.
-Super admin only (IsAdminUser).
+Admin Customer & Manager Management Views — GetFood Partner
+API endpoints for the React admin dashboard and Partner app.
+Super admin only (IsSuperUser).
 """
+import re
+from collections.abc import Mapping
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.validators import validate_email
 from rest_framework import generics
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -11,6 +15,24 @@ from rest_framework import permissions
 from django.db.models import Sum, Count
 from .models import User, LoyaltyTransaction
 from .serializers import UserSerializer
+
+
+def _parse_positive_int(value, field_name='id'):
+    if isinstance(value, bool):
+        raise ValueError(f'{field_name} must be a positive integer.')
+    if isinstance(value, int):
+        if value <= 0:
+            raise ValueError(f'{field_name} must be a positive integer.')
+        return value
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not re.fullmatch(r'[0-9]+', stripped):
+            raise ValueError(f'{field_name} must be a positive integer.')
+        parsed = int(stripped)
+        if parsed <= 0:
+            raise ValueError(f'{field_name} must be a positive integer.')
+        return parsed
+    raise ValueError(f'{field_name} must be a positive integer.')
 
 
 class IsSuperUser(permissions.BasePermission):
@@ -98,20 +120,34 @@ class AdminCustomerLoyaltyView(APIView):
     permission_classes = [IsSuperUser]
 
     def patch(self, request, pk):
+        if not isinstance(request.data, Mapping):
+            return Response({'error': 'Invalid payload; expected a JSON object.'}, status=400)
+
         try:
             user = User.objects.get(pk=pk, is_staff=False)
         except User.DoesNotExist:
             return Response({'error': 'Customer not found'}, status=404)
 
-        new_points = request.data.get('loyalty_points')
-        reason = request.data.get('reason', 'Admin manual adjustment')
+        raw_points = request.data.get('loyalty_points')
+        raw_reason = request.data.get('reason')
+        reason = str(raw_reason).strip() if raw_reason is not None else ''
+        if not reason:
+            reason = 'Admin manual adjustment'
 
-        if new_points is None:
+        if raw_points is None:
             return Response({'error': 'loyalty_points is required'}, status=400)
 
-        try:
-            new_points = int(new_points)
-        except (ValueError, TypeError):
+        if isinstance(raw_points, (bool, float)):
+            return Response({'error': 'loyalty_points must be an integer'}, status=400)
+
+        if isinstance(raw_points, str):
+            stripped = raw_points.strip()
+            if not re.fullmatch(r'[0-9]+', stripped):
+                return Response({'error': 'loyalty_points must be a non-negative integer'}, status=400)
+            new_points = int(stripped)
+        elif isinstance(raw_points, int):
+            new_points = raw_points
+        else:
             return Response({'error': 'loyalty_points must be an integer'}, status=400)
 
         if new_points < 0:
@@ -148,12 +184,19 @@ class AdminCustomerDetailView(APIView):
     permission_classes = [IsSuperUser]
 
     def get(self, request, pk):
+        from orders.models import Order
         try:
             user = User.objects.get(pk=pk, is_staff=False)
         except User.DoesNotExist:
             return Response({'error': 'Customer not found'}, status=404)
 
-        transactions = LoyaltyTransaction.objects.filter(user=user).order_by('-created_at')[:20]
+        transactions = LoyaltyTransaction.objects.filter(user=user).order_by('-created_at')[:50]
+        recent_orders = (
+            Order.objects.filter(user=user)
+            .select_related('restaurant', 'branch')
+            .annotate(items_count=Count('items'))
+            .order_by('-created_at')[:50]
+        )
 
         return Response({
             'id': user.id,
@@ -164,6 +207,18 @@ class AdminCustomerDetailView(APIView):
             'is_guest': user.is_guest,
             'date_joined': user.date_joined.isoformat() if user.date_joined else None,
             'total_orders': user.orders.count() if hasattr(user, 'orders') else 0,
+            'orders': [{
+                'id': o.id,
+                'display_order_id': o.display_order_id or f"#{o.id}",
+                'restaurant_name': o.restaurant.name if o.restaurant else '',
+                'branch_name': o.branch.name if o.branch else '',
+                'status': o.status,
+                'status_label': o.get_contextual_status_display(),
+                'order_type': o.order_type,
+                'total': float(o.total),
+                'items_count': o.items_count,
+                'created_at': o.created_at.isoformat() if o.created_at else None,
+            } for o in recent_orders],
             'loyalty_history': [{
                 'id': t.id,
                 'points': t.points,
@@ -195,17 +250,36 @@ class AdminManagerCreateView(APIView):
         from users.models import ManagerProfile
         from django.contrib.auth.models import Group
         import secrets
-        
-        restaurant_id = request.data.get('restaurant_id')
-        branch_id = request.data.get('branch_id')
-        notification_email = request.data.get('notification_email', '').strip()
-        password = request.data.get('password', '').strip() or secrets.token_urlsafe(12)
-        
-        if not restaurant_id or not branch_id:
+
+        if not isinstance(request.data, Mapping):
+            return Response({'error': 'Invalid payload; expected a JSON object.'}, status=400)
+
+        raw_restaurant_id = request.data.get('restaurant_id')
+        raw_branch_id = request.data.get('branch_id')
+        raw_notif_email = request.data.get('notification_email')
+        raw_password = request.data.get('password')
+
+        if raw_restaurant_id in (None, '') or raw_branch_id in (None, ''):
             return Response({'error': 'restaurant_id and branch_id are required.'}, status=400)
-        if not notification_email:
+
+        try:
+            restaurant_id = _parse_positive_int(raw_restaurant_id, 'restaurant_id')
+            branch_id = _parse_positive_int(raw_branch_id, 'branch_id')
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=400)
+
+        if not isinstance(raw_notif_email, str) or not raw_notif_email.strip():
             return Response({'error': 'notification_email is required.'}, status=400)
-        
+        notification_email = raw_notif_email.strip().lower()
+        try:
+            validate_email(notification_email)
+        except DjangoValidationError:
+            return Response({'error': 'notification_email must be a valid email address.'}, status=400)
+
+        if raw_password is not None and not isinstance(raw_password, str):
+            return Response({'error': 'password must be a string.'}, status=400)
+        password = (raw_password or '').strip() or secrets.token_urlsafe(12)
+
         try:
             restaurant = Restaurant.objects.get(pk=restaurant_id)
             branch = Branch.objects.get(pk=branch_id, restaurant=restaurant)
@@ -213,9 +287,8 @@ class AdminManagerCreateView(APIView):
             return Response({'error': 'Restaurant not found.'}, status=404)
         except Branch.DoesNotExist:
             return Response({'error': 'Branch not found or does not belong to this restaurant.'}, status=404)
-        
+
         # Username: manager_{restaurant_slug}_{branch_name_slug}
-        import re
         branch_slug = re.sub(r'[^a-z0-9]+', '_', branch.name.lower()).strip('_')
         username = f"manager_{restaurant.slug}_{branch_slug}"
         
@@ -248,6 +321,7 @@ class AdminManagerCreateView(APIView):
         
         return Response({
             'success': True,
+            'id': user.id,
             'username': username,
             'password': password,
             'restaurant': restaurant.name,
@@ -258,89 +332,340 @@ class AdminManagerCreateView(APIView):
         }, status=201)
 
 
-class AdminBranchListView(APIView):
-    """
-    GET /api/admin/branches/?restaurant_id=<id>
-    Returns all branches for a restaurant.
-    Super admin only.
-    """
-    permission_classes = [IsSuperUser]
+def _resolve_manager_restaurant(user, active_restaurants_map=None):
+    profile = getattr(user, 'manager_profile', None)
+    if profile and profile.restaurant_id:
+        return profile.restaurant
 
-    def get(self, request):
-        from restaurants.models import Branch
-        restaurant_id = request.query_params.get('restaurant_id')
-        qs = Branch.objects.select_related('restaurant')
-        if restaurant_id:
-            qs = qs.filter(restaurant_id=restaurant_id)
-        return Response([{
-            'id': b.id,
-            'name': b.name,
-            'address': b.address,
-            'phone': b.phone,
-            'is_active': b.is_active,
-            'restaurant_id': b.restaurant_id,
-            'restaurant_name': b.restaurant.name,
-        } for b in qs])
+    from restaurants.models import Restaurant
+    for group in user.groups.all():
+        if group.name.startswith('manager_'):
+            slug = group.name[len('manager_'):]
+            if active_restaurants_map is not None:
+                rest = active_restaurants_map.get(slug)
+                if rest:
+                    return rest
+            else:
+                rest = Restaurant.objects.filter(slug=slug).first()
+                if rest:
+                    return rest
+    return None
+
+
+def _serialize_manager(user, restaurant=None):
+    profile = getattr(user, 'manager_profile', None)
+    if not restaurant:
+        restaurant = _resolve_manager_restaurant(user)
+    branch = profile.branch if (profile and profile.branch_id) else None
+    branch_id = branch.id if branch else None
+    branch_name = branch.name if branch else ''
+    notification_email = (
+        profile.notification_email
+        if (profile and profile.notification_email)
+        else (user.email or '')
+    )
+    return {
+        'id': user.id,
+        'username': user.username,
+        'email': user.email or '',
+        'role': 'branch_manager' if branch_id else 'brand_manager',
+        'must_change_password': user.must_change_password,
+        'restaurant_name': restaurant.name if restaurant else '',
+        'restaurant_id': restaurant.id if restaurant else None,
+        'branch_name': branch_name,
+        'branch_id': branch_id,
+        'notification_email': notification_email,
+        'is_active': bool(user.is_active),
+    }
+
+
+def _parse_strict_bool(value):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        v = value.strip().lower()
+        if v in ('true', '1'):
+            return True
+        if v in ('false', '0'):
+            return False
+    raise ValueError("Invalid boolean value.")
 
 
 class AdminManagerListView(APIView):
     """
     GET /api/admin/managers/
-    Returns list of all restaurant managers with their assigned restaurants.
+    Returns list of all active-brand restaurant/branch managers.
     Super admin only.
     """
     permission_classes = [IsSuperUser]
 
     def get(self, request):
-        from django.contrib.auth.models import Group
         from restaurants.models import Restaurant
-        
-        # Fetch manager groups and user relations
-        manager_groups = Group.objects.filter(
-            name__startswith='manager_'
-        ).prefetch_related('user_set')
-        
-        # Slug -> Restaurant mapping in one query
-        slugs = [g.name.replace('manager_', '') for g in manager_groups]
+
         restaurants_map = {
-            r.slug: r 
-            for r in Restaurant.objects.filter(slug__in=slugs)
+            r.slug: r
+            for r in Restaurant.objects.filter(is_active=True)
         }
-        
-        # Fetch managers and prefetch groups
-        managers = User.objects.filter(
-            is_staff=True, 
-            is_superuser=False
-        ).prefetch_related('groups').order_by('username')
-        
-        LAUNCH_SLUGS = {'tandooristoppk', 'jushhpk', 'getafomo'}
+
+        managers = (
+            User.objects.filter(is_staff=True, is_superuser=False)
+            .select_related('manager_profile', 'manager_profile__restaurant', 'manager_profile__branch')
+            .prefetch_related('groups')
+            .order_by('username')
+        )
+
         results = []
         for u in managers:
-            restaurant = None
-            for group in u.groups.all():
-                if group.name.startswith('manager_'):
-                    slug = group.name.replace('manager_', '')
-                    restaurant = restaurants_map.get(slug)
-                    break
-            
-            if not restaurant or restaurant.slug not in LAUNCH_SLUGS:
+            restaurant = _resolve_manager_restaurant(u, active_restaurants_map=restaurants_map)
+            if not restaurant or not restaurant.is_active:
                 continue
-                
-            results.append({
-                'id': u.id,
-                'username': u.username,
-                'email': u.email or '',
-                'must_change_password': u.must_change_password,
-                'restaurant_name': restaurant.name,
-                'restaurant_id': restaurant.id,
-                'branch_name': (u.manager_profile.branch.name 
-                                if hasattr(u, 'manager_profile') else ''),
-                'branch_id': (u.manager_profile.branch_id 
-                              if hasattr(u, 'manager_profile') else None),
-                'notification_email': (u.manager_profile.notification_email 
-                                       if hasattr(u, 'manager_profile') else u.email or ''),
-            })
+            results.append(_serialize_manager(u, restaurant=restaurant))
         return Response(results)
+
+
+class AdminManagerDetailView(APIView):
+    """
+    GET / PATCH / DELETE /api/admin/managers/<pk>/
+    Super admin only.
+    """
+    permission_classes = [IsSuperUser]
+
+    def _get_target(self, request, pk):
+        target = (
+            User.objects.filter(pk=pk)
+            .select_related('manager_profile', 'manager_profile__restaurant', 'manager_profile__branch')
+            .prefetch_related('groups')
+            .first()
+        )
+        if not target:
+            return None, Response({'error': 'Manager not found.'}, status=404)
+        if target.is_superuser:
+            return None, Response({'error': 'Superuser accounts cannot be modified or deleted here.'}, status=403)
+        if not target.is_staff:
+            return None, Response({'error': 'Manager not found.'}, status=404)
+        return target, None
+
+    def get(self, request, pk):
+        target, err = self._get_target(request, pk)
+        if err:
+            return err
+        return Response(_serialize_manager(target))
+
+    def patch(self, request, pk):
+        from django.contrib.auth.models import Group
+        from django.db import transaction
+        from restaurants.models import Restaurant, Branch
+        from users.models import ManagerProfile
+
+        if not isinstance(request.data, Mapping):
+            return Response({'error': 'Invalid payload; expected a JSON object.'}, status=400)
+
+        target, err = self._get_target(request, pk)
+        if err:
+            return err
+
+        data = request.data
+        profile = getattr(target, 'manager_profile', None)
+        current_restaurant = _resolve_manager_restaurant(target)
+
+        new_username = target.username
+        if 'username' in data:
+            raw_username_val = data.get('username')
+            if not isinstance(raw_username_val, str):
+                return Response({'error': 'Username must be a string.'}, status=400)
+            raw_username = raw_username_val.strip()
+            if not raw_username:
+                return Response({'error': 'Username cannot be empty.'}, status=400)
+            if User.objects.filter(username__iexact=raw_username).exclude(pk=target.pk).exists():
+                return Response({'error': 'A user with this username already exists.'}, status=400)
+            new_username = raw_username
+
+        new_email = target.email or ''
+        email_provided = 'email' in data
+        if email_provided:
+            raw_email_val = data.get('email')
+            if raw_email_val is not None and not isinstance(raw_email_val, str):
+                return Response({'error': 'email must be a string.'}, status=400)
+            new_email = (raw_email_val or '').strip().lower()
+            if new_email:
+                try:
+                    validate_email(new_email)
+                except DjangoValidationError:
+                    return Response({'error': 'email must be a valid email address.'}, status=400)
+                if User.objects.filter(email__iexact=new_email).exclude(pk=target.pk).exists():
+                    return Response({'error': 'A user with this email already exists.'}, status=400)
+
+        notif_provided = 'notification_email' in data
+        if notif_provided:
+            raw_notif_val = data.get('notification_email')
+            if raw_notif_val is not None and not isinstance(raw_notif_val, str):
+                return Response({'error': 'notification_email must be a string.'}, status=400)
+            new_notif_email = (raw_notif_val or '').strip().lower()
+            if new_notif_email:
+                try:
+                    validate_email(new_notif_email)
+                except DjangoValidationError:
+                    return Response({'error': 'notification_email must be a valid email address.'}, status=400)
+        else:
+            new_notif_email = (
+                new_email
+                if email_provided
+                else (profile.notification_email if profile else new_email)
+            )
+
+        target_restaurant = current_restaurant
+        restaurant_changed = False
+        if 'restaurant_id' in data:
+            raw_rest_id = data.get('restaurant_id')
+            if raw_rest_id in (None, ''):
+                return Response({'error': 'restaurant_id cannot be empty.'}, status=400)
+            try:
+                rest_id = _parse_positive_int(raw_rest_id, 'restaurant_id')
+            except ValueError as exc:
+                return Response({'error': str(exc)}, status=400)
+            target_restaurant = Restaurant.objects.filter(pk=rest_id).first()
+            if not target_restaurant:
+                return Response({'error': 'Restaurant not found.'}, status=404)
+            restaurant_changed = (not current_restaurant or current_restaurant.id != target_restaurant.id)
+
+        branch_provided = 'branch_id' in data
+        clear_branch = False
+        new_branch = profile.branch if profile else None
+        if branch_provided:
+            raw_branch_id = data.get('branch_id')
+            if raw_branch_id is None or raw_branch_id == '':
+                clear_branch = True
+                new_branch = None
+            else:
+                try:
+                    branch_id = _parse_positive_int(raw_branch_id, 'branch_id')
+                except ValueError as exc:
+                    return Response({'error': str(exc)}, status=400)
+                new_branch = Branch.objects.filter(pk=branch_id).first()
+                if not new_branch:
+                    return Response({'error': 'Branch not found.'}, status=404)
+                if target_restaurant and new_branch.restaurant_id != target_restaurant.id:
+                    return Response({'error': 'Branch does not belong to the selected restaurant.'}, status=400)
+                if not target_restaurant:
+                    target_restaurant = new_branch.restaurant
+        elif restaurant_changed and new_branch and target_restaurant and new_branch.restaurant_id != target_restaurant.id:
+            return Response(
+                {'error': 'Existing branch does not belong to the new restaurant. Please specify branch_id or set branch_id to null.'},
+                status=400,
+            )
+
+        will_have_profile = (not clear_branch) and ((branch_provided and new_branch is not None) or (profile is not None))
+        if notif_provided and not will_have_profile:
+            if not email_provided:
+                if new_notif_email and User.objects.filter(email__iexact=new_notif_email).exclude(pk=target.pk).exists():
+                    return Response({'error': 'A user with this email already exists.'}, status=400)
+                new_email = new_notif_email
+            elif new_notif_email != new_email:
+                return Response(
+                    {'error': 'Brand managers without a branch do not support a separate notification_email; update email or match notification_email.'},
+                    status=400,
+                )
+
+        new_is_active = target.is_active
+        deactivating = False
+        if 'is_active' in data:
+            try:
+                new_is_active = _parse_strict_bool(data.get('is_active'))
+            except ValueError:
+                return Response({'error': 'is_active must be a boolean.'}, status=400)
+            if not new_is_active and target.pk == request.user.pk:
+                return Response({'error': 'You cannot deactivate your own account.'}, status=403)
+            if not new_is_active:
+                deactivating = True
+
+        with transaction.atomic():
+            target.username = new_username
+            target.email = new_email
+            target.is_active = new_is_active
+            target.save()
+
+            if target_restaurant and (restaurant_changed or not target.groups.filter(name=f"manager_{target_restaurant.slug}").exists()):
+                old_groups = list(target.groups.filter(name__startswith='manager_'))
+                if old_groups:
+                    target.groups.remove(*old_groups)
+                grp, _ = Group.objects.get_or_create(name=f"manager_{target_restaurant.slug}")
+                target.groups.add(grp)
+
+            if clear_branch:
+                ManagerProfile.objects.filter(user=target).delete()
+            elif branch_provided and new_branch is not None:
+                ManagerProfile.objects.update_or_create(
+                    user=target,
+                    defaults={
+                        'restaurant': target_restaurant or new_branch.restaurant,
+                        'branch': new_branch,
+                        'notification_email': new_notif_email,
+                    },
+                )
+            elif profile is not None:
+                if target_restaurant:
+                    profile.restaurant = target_restaurant
+                if notif_provided or email_provided:
+                    profile.notification_email = new_notif_email
+                profile.save()
+
+            if deactivating:
+                from rest_framework_simplejwt.token_blacklist.models import OutstandingToken, BlacklistedToken
+                for tok in OutstandingToken.objects.filter(user=target):
+                    BlacklistedToken.objects.get_or_create(token=tok)
+
+        refreshed = (
+            User.objects.filter(pk=target.pk)
+            .select_related('manager_profile', 'manager_profile__restaurant', 'manager_profile__branch')
+            .prefetch_related('groups')
+            .first()
+        )
+        payload = _serialize_manager(refreshed, restaurant=target_restaurant)
+        payload['success'] = True
+        return Response(payload, status=200)
+
+    def delete(self, request, pk):
+        from django.contrib.admin.models import LogEntry
+        from django.db import transaction
+        from django.db.models import Q
+        from config.models import AdminAuditLog
+        from orders.models import BranchCashRegister, CashSettlementLog, Order
+        from restaurants.models import RestaurantMediaPost
+
+        target, err = self._get_target(request, pk)
+        if err:
+            return err
+
+        if target.pk == request.user.pk:
+            return Response({'error': 'You cannot delete your own account.'}, status=403)
+
+        has_protected_records = (
+            CashSettlementLog.objects.filter(settled_by=target).exists()
+            or BranchCashRegister.objects.filter(Q(submitted_by=target) | Q(verified_by=target)).exists()
+            or Order.objects.filter(cancelled_by=target).exists()
+            or AdminAuditLog.objects.filter(user=target).exists()
+            or RestaurantMediaPost.objects.filter(created_by=target).exists()
+            or LogEntry.objects.filter(user=target).exists()
+        )
+        if has_protected_records:
+            return Response(
+                {
+                    'error': 'Manager has linked financial or audit records and cannot be deleted. Disable the account instead.',
+                    'can_disable': True,
+                },
+                status=409,
+            )
+
+        username = target.username
+        with transaction.atomic():
+            from rest_framework_simplejwt.token_blacklist.models import OutstandingToken, BlacklistedToken
+            for tok in OutstandingToken.objects.filter(user=target):
+                BlacklistedToken.objects.get_or_create(token=tok)
+            target.delete()
+
+        return Response({'success': True, 'message': f'Manager {username} deleted.'}, status=200)
 
 
 class AdminManagerChangePasswordView(APIView):

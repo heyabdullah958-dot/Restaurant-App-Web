@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 import uuid
 from django.conf import settings
 from django.core.files.storage import default_storage
@@ -8,6 +9,21 @@ logger = logging.getLogger(__name__)
 
 MAX_POSTS_PER_RESTAURANT = 10
 MAX_UPLOAD_SIZE_BYTES = 30 * 1024 * 1024  # 30 MB
+
+
+def build_cloudinary_video_thumbnail(video_url):
+    """
+    Derives a frame-0 JPEG poster URL from a Cloudinary video URL by injecting
+    `/video/upload/so_0,f_jpg,q_auto,w_600/` and replacing the video extension with `.jpg`.
+    Returns '' for non-Cloudinary or empty URLs.
+    """
+    url = str(video_url or '').strip()
+    if not url or 'res.cloudinary.com' not in url or '/video/upload/' not in url:
+        return ''
+    if '/video/upload/so_0' not in url:
+        url = url.replace('/video/upload/', '/video/upload/so_0,f_jpg,q_auto,w_600/', 1)
+    url = re.sub(r'\.(mp4|mov|webm|m4v)(\?.*)?$', '.jpg', url, flags=re.IGNORECASE)
+    return url
 
 
 def delete_media_post(post):
@@ -57,10 +73,8 @@ def handle_media_upload_or_url(media_file=None, direct_url='', media_type='VIDEO
             detected_type = 'IMAGE'
 
         thumbnail = ''
-        if detected_type == 'VIDEO' and 'res.cloudinary.com' in url:
-            thumbnail = url.rsplit('.', 1)[0] + '.jpg'
-        elif detected_type == 'VIDEO':
-            thumbnail = url.rsplit('.', 1)[0] + '.jpg'
+        if detected_type == 'VIDEO':
+            thumbnail = build_cloudinary_video_thumbnail(url)
         else:
             thumbnail = url
 
@@ -137,7 +151,7 @@ def handle_media_upload_or_url(media_file=None, direct_url='', media_type='VIDEO
                     )
                     sec_url = res.get('secure_url', '')
                     pub_id = res.get('public_id', '')
-                    thumb_url = sec_url.rsplit('.', 1)[0] + '.jpg' if sec_url else ''
+                    thumb_url = build_cloudinary_video_thumbnail(sec_url)
                     return {
                         'media_url': sec_url,
                         'thumbnail_url': thumb_url,

@@ -1,5 +1,5 @@
 """
-Notification API View — FoodSphere
+Notification API View — GetFood Partner
 Sends Firebase Cloud Messaging (FCM) push notifications to all users or
 users of a specific restaurant.
 
@@ -7,6 +7,8 @@ Requires FCM_SERVER_KEY in environment variables.
 """
 import json
 import os
+import re
+from collections.abc import Mapping
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAdminUser
@@ -44,7 +46,7 @@ def send_post_delivery_push_notification(order):
     Adapts title, body, and notification type based on order_type (PICKUP/TAKEAWAY vs DINE_IN vs DELIVERY).
     Data: Deep-linking payload for /order-details/{order_id}?rate=true
     """
-    brand_name = order.restaurant.name if order.restaurant else "FoodSphere"
+    brand_name = order.restaurant.name if order.restaurant else "GetFood"
     disp_id = getattr(order, 'display_order_id', None) or f"#{order.id}"
     order_type = (getattr(order, 'order_type', None) or 'DELIVERY').upper()
     is_pickup = order_type in ('PICKUP', 'TAKEAWAY')
@@ -123,7 +125,7 @@ def send_out_for_delivery_push_notification(order):
     Adapts title, body, and notification type based on order_type (PICKUP/TAKEAWAY vs DELIVERY).
     Data: Deep-linking payload for /order-tracking/{order_id}
     """
-    brand_name = order.restaurant.name if order.restaurant else "FoodSphere"
+    brand_name = order.restaurant.name if order.restaurant else "GetFood"
     disp_id = getattr(order, 'display_order_id', None) or f"#{order.id}"
     order_type = (getattr(order, 'order_type', None) or 'DELIVERY').upper()
     is_pickup = order_type in ('PICKUP', 'TAKEAWAY')
@@ -200,29 +202,77 @@ class SendNotificationView(APIView):
     permission_classes = [IsAdminUser]
 
     def post(self, request):
-        title = request.data.get('title', '').strip()
-        body = request.data.get('body', '').strip()
+        from restaurants.models import Restaurant
+        from users.models import User
+
+        if not isinstance(request.data, Mapping):
+            return Response({'error': 'Invalid payload; expected a JSON object.'}, status=400)
+
+        raw_title = request.data.get('title')
+        raw_body = request.data.get('body')
+        if not isinstance(raw_title, str) or not isinstance(raw_body, str):
+            return Response({'error': 'title and body must be non-empty strings'}, status=400)
+
+        title = raw_title.strip()
+        body = raw_body.strip()
         target = request.data.get('target', 'all')
 
         if not title or not body:
             return Response({'error': 'title and body are required'}, status=400)
 
-        # Enforce authorization before checking external service availability
+        # Enforce authorization and validate target before checking external service availability
         if target == 'all':
             if not request.user.is_superuser:
                 return Response({'error': 'Only super administrators can broadcast notifications to all users.'}, status=403)
             topic = 'all_users'
+            target_label = 'All Platform Users'
+            recipient_count = User.objects.filter(
+                is_active=True,
+                is_guest=False,
+                is_staff=False,
+            ).count()
         else:
-            try:
-                restaurant_id = int(target)
-                if not request.user.is_superuser:
-                    from config.admin_utils import get_managed_restaurant
-                    managed_restaurant = get_managed_restaurant(request.user)
-                    if not managed_restaurant or managed_restaurant.id != restaurant_id:
-                        return Response({'error': 'You do not have permission to send notifications for this restaurant.'}, status=403)
-                topic = f'restaurant_{restaurant_id}'
-            except (ValueError, TypeError):
-                return Response({'error': 'target must be "all" or a restaurant ID integer'}, status=400)
+            if isinstance(target, bool):
+                return Response({'error': 'target must be "all" or a positive restaurant ID integer'}, status=400)
+            if isinstance(target, int):
+                if target <= 0:
+                    return Response({'error': 'target must be "all" or a positive restaurant ID integer'}, status=400)
+                restaurant_id = target
+            elif isinstance(target, str):
+                t_stripped = target.strip()
+                if not re.fullmatch(r'[0-9]+', t_stripped):
+                    return Response({'error': 'target must be "all" or a positive restaurant ID integer'}, status=400)
+                restaurant_id = int(t_stripped)
+                if restaurant_id <= 0:
+                    return Response({'error': 'target must be "all" or a positive restaurant ID integer'}, status=400)
+            else:
+                return Response({'error': 'target must be "all" or a positive restaurant ID integer'}, status=400)
+
+            if not request.user.is_superuser:
+                from config.admin_utils import get_managed_restaurant
+                managed_restaurant = get_managed_restaurant(request.user)
+                if not managed_restaurant or managed_restaurant.id != restaurant_id:
+                    return Response({'error': 'You do not have permission to send notifications for this restaurant.'}, status=403)
+
+            restaurant = Restaurant.objects.filter(pk=restaurant_id).first()
+            if not restaurant:
+                return Response({'error': 'Restaurant not found'}, status=404)
+
+            topic = f'restaurant_{restaurant_id}'
+            target_label = restaurant.name
+            recipient_count = (
+                User.objects.filter(
+                    is_active=True,
+                    is_guest=False,
+                    is_staff=False,
+                    orders__restaurant_id=restaurant_id,
+                )
+                .distinct()
+                .count()
+            )
+
+        app = get_firebase_app()
+        fcm_configured = bool(app)
 
         # Always persist broadcast to AdminAuditLog so dispatch history & live Customer App in-app feed work
         audit_log = None
@@ -234,13 +284,21 @@ class SendNotificationView(APIView):
                 model_name='Notification',
                 object_id=0,
                 object_repr=f"Notification: {title}",
-                changes={'title': title, 'body': body, 'target': str(target), 'topic': topic, 'message_id': ''},
+                changes={
+                    'title': title,
+                    'body': body,
+                    'target': str(target),
+                    'target_label': target_label,
+                    'topic': topic,
+                    'recipient_count': recipient_count,
+                    'fcm_configured': fcm_configured,
+                    'message_id': '',
+                },
                 ip_address=request.META.get('REMOTE_ADDR'),
             )
         except Exception as audit_err:
             logger.error(f"Failed to log notification creation: {audit_err}")
 
-        app = get_firebase_app()
         if not app:
             msg_id = f"in_app_{audit_log.id if audit_log else 'queued'}"
             if audit_log:
@@ -251,6 +309,9 @@ class SendNotificationView(APIView):
             return Response({
                 'success': True,
                 'topic': topic,
+                'target_label': target_label,
+                'recipient_count': recipient_count,
+                'fcm_configured': fcm_configured,
                 'title': title,
                 'delivery_mode': 'in_app_feed',
                 'message': 'Broadcast published to live in-app notification feed (FCM credentials optional).',
@@ -277,6 +338,9 @@ class SendNotificationView(APIView):
             return Response({
                 'success': True,
                 'topic': topic,
+                'target_label': target_label,
+                'recipient_count': recipient_count,
+                'fcm_configured': fcm_configured,
                 'title': title,
                 'delivery_mode': 'fcm_and_in_app',
                 'message_id': response,
@@ -291,6 +355,9 @@ class SendNotificationView(APIView):
             return Response({
                 'success': True,
                 'topic': topic,
+                'target_label': target_label,
+                'recipient_count': recipient_count,
+                'fcm_configured': fcm_configured,
                 'title': title,
                 'delivery_mode': 'in_app_feed',
                 'message_id': msg_id,
@@ -336,34 +403,83 @@ class NotificationHistoryView(APIView):
     """
     GET /api/admin/notifications/history/
     Returns the last N notification sends stored in the audit log.
-    Simple implementation using AdminAuditLog model.
+    Supports ?broadcasts_only=true (default) or ?broadcasts_only=false.
     """
     permission_classes = [IsAdminUser]
 
     def get(self, request):
+        from django.db.models import Q
         from config.models import AdminAuditLog
-        limit = min(int(request.query_params.get('limit', 50)), 200)
-        offset = int(request.query_params.get('offset', 0))
-        
+        from restaurants.models import Restaurant
+
+        try:
+            limit = max(1, min(int(request.query_params.get('limit', 50)), 200))
+        except (ValueError, TypeError):
+            limit = 50
+        try:
+            offset = max(0, int(request.query_params.get('offset', 0)))
+        except (ValueError, TypeError):
+            offset = 0
+
+        broadcasts_only_raw = str(request.query_params.get('broadcasts_only', 'true')).strip().lower()
+        broadcasts_only = broadcasts_only_raw not in ('false', '0', 'no')
+
         logs_qs = AdminAuditLog.objects.filter(
             action='create',
             model_name='Notification'
         ).select_related('user').order_by('-timestamp')
-        
+
+        if broadcasts_only:
+            logs_qs = logs_qs.filter(
+                Q(object_id='0') | Q(object_id=0) | Q(object_id__isnull=True)
+            ).filter(
+                Q(changes__target__isnull=True) | ~Q(changes__target__startswith='order_')
+            )
+
         total = logs_qs.count()
-        logs = logs_qs[offset:offset + limit]
+        logs = list(logs_qs[offset:offset + limit])
+
+        missing_rest_ids = set()
+        for log in logs:
+            changes = log.changes or {}
+            if not changes.get('target_label'):
+                t_val = str(changes.get('target', '')).strip()
+                if t_val.isascii() and t_val.isdigit():
+                    missing_rest_ids.add(int(t_val))
+
+        restaurants_bulk = Restaurant.objects.in_bulk(missing_rest_ids) if missing_rest_ids else {}
+
+        results = []
+        for log in logs:
+            changes = log.changes or {}
+            target_val = str(changes.get('target', ''))
+            target_label = changes.get('target_label')
+            if not target_label:
+                if target_val == 'all':
+                    target_label = 'All Platform Users'
+                elif target_val.isascii() and target_val.isdigit():
+                    rest_obj = restaurants_bulk.get(int(target_val))
+                    target_label = rest_obj.name if rest_obj else f"Restaurant #{target_val}"
+                else:
+                    target_label = target_val
+
+            results.append({
+                'id': log.id,
+                'timestamp': log.timestamp,
+                'user': str(log.user) if log.user else 'Unknown',
+                'title': changes.get('title', ''),
+                'body': changes.get('body', ''),
+                'target': target_val,
+                'target_label': target_label,
+                'delivery_mode': changes.get('delivery_mode', ''),
+                'recipient_count': changes.get('recipient_count'),
+                'fcm_configured': changes.get('fcm_configured'),
+                'message_id': changes.get('message_id', ''),
+            })
 
         return Response({
             'total': total,
             'limit': limit,
             'offset': offset,
-            'results': [{
-                'id': log.id,
-                'timestamp': log.timestamp,
-                'user': str(log.user) if log.user else 'Unknown',
-                'title': log.changes.get('title', ''),
-                'body': log.changes.get('body', ''),
-                'target': log.changes.get('target', ''),
-                'message_id': log.changes.get('message_id', ''),
-            } for log in logs]
+            'results': results,
         })

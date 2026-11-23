@@ -98,6 +98,18 @@ class Order(models.Model):
         blank=True,
         related_name='cancelled_orders'
     )
+    dispatched_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Timestamp when order first transitioned to out_for_delivery."
+    )
+    delivered_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Timestamp when order first transitioned to delivered."
+    )
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -210,10 +222,13 @@ class Order(models.Model):
         return new_display_id
 
     def save(self, *args, **kwargs):
+        from django.utils import timezone
         from restaurants.models import BranchRider
         is_new = self.pk is None
         old_status = None
         old_rider_id = None
+        orig_dispatched_at = None
+        orig_delivered_at = None
 
         if not self.display_order_id:
             self.display_order_id = self.generate_display_order_id()
@@ -223,8 +238,36 @@ class Order(models.Model):
                 orig = Order.objects.get(pk=self.pk)
                 old_status = orig.status
                 old_rider_id = orig.rider_id
+                orig_dispatched_at = orig.dispatched_at
+                orig_delivered_at = orig.delivered_at
             except Order.DoesNotExist:
                 pass
+
+        stamped_fields = []
+        if (
+            self.status == 'out_for_delivery'
+            and (is_new or old_status != 'out_for_delivery')
+            and not self.dispatched_at
+            and not orig_dispatched_at
+        ):
+            self.dispatched_at = timezone.now()
+            stamped_fields.append('dispatched_at')
+
+        if (
+            self.status == 'delivered'
+            and (is_new or old_status != 'delivered')
+            and not self.delivered_at
+            and not orig_delivered_at
+        ):
+            self.delivered_at = timezone.now()
+            stamped_fields.append('delivered_at')
+
+        if stamped_fields and 'update_fields' in kwargs and kwargs['update_fields'] is not None:
+            update_fields = list(kwargs['update_fields'])
+            for field_name in stamped_fields:
+                if field_name not in update_fields:
+                    update_fields.append(field_name)
+            kwargs['update_fields'] = update_fields
 
         super().save(*args, **kwargs)
 

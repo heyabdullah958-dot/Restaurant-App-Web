@@ -1,5 +1,5 @@
 """
-Admin Audit Log Model — FoodSphere
+Admin Audit Log Model — GetFood Partner
 Tracks all create/update/delete actions performed via the Django admin panel.
 """
 from django.db import models

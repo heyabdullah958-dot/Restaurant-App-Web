@@ -1,5 +1,5 @@
 """
-Admin Analytics View — FoodSphere
+Admin Analytics View — GetFood Partner
 Custom Django admin view providing platform-wide analytics dashboard.
 Requires staff login. Renders as a Jazzmin-compatible admin page.
 """

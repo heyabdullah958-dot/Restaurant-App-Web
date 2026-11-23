@@ -9,7 +9,7 @@ class Command(BaseCommand):
         User = get_user_model()
         username = os.environ.get('DJANGO_SUPERUSER_USERNAME', 'admin')
         password = os.environ.get('DJANGO_SUPERUSER_PASSWORD', 'admin123')
-        email = os.environ.get('DJANGO_SUPERUSER_EMAIL', 'admin@foodsphere.com')
+        email = os.environ.get('DJANGO_SUPERUSER_EMAIL', 'admin@getfoodpk.com')
 
         user, created = User.objects.get_or_create(
             username=username,

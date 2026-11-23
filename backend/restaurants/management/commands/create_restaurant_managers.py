@@ -85,7 +85,7 @@ class Command(BaseCommand):
                 for branch in branches:
                     branch_slug = branch.name.lower().replace(' ', '_')
                     username    = f"manager_{rest.slug}_{branch_slug}"
-                    email       = f"manager.{rest.slug}.{branch_slug}@foodsphere.com"
+                    email       = f"manager.{rest.slug}.{branch_slug}@getfoodpk.com"
 
                     user, created_user = User.objects.get_or_create(
                         username=username,
@@ -124,7 +124,7 @@ class Command(BaseCommand):
             else:
                 # ── Restaurant-level fallback (no branches seeded yet) ─────
                 username   = f"manager_{rest.slug}"
-                email      = f"manager.{rest.slug}@foodsphere.com"
+                email      = f"manager.{rest.slug}@getfoodpk.com"
                 hashed_pwd = HASHED_PASSWORDS.get(rest.slug, '')
 
                 user, created_user = User.objects.get_or_create(

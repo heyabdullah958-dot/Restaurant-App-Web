@@ -1,5 +1,5 @@
 """
-APIAuditMiddleware — FoodSphere
+APIAuditMiddleware — GetFood Partner
 Middleware to capture and record staff API mutations (POST, PUT, PATCH, DELETE)
 and login events directly in AdminAuditLog.
 """

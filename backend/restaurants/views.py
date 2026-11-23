@@ -1,10 +1,10 @@
-from django.db.models import Q
+from django.db.models import Q, Count
 import logging
 import hashlib
 from rest_framework import generics, permissions, viewsets, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from config.permissions import IsReviewAuthorOrReadOnly
+from config.permissions import IsReviewAuthorOrReadOnly, IsSuperUser
 from .models import Restaurant, RestaurantReview, RestaurantMediaPost
 from .serializers import (
     RestaurantSerializer, RestaurantDetailSerializer, MenuCategorySerializer,
@@ -60,8 +60,9 @@ class RestaurantDetailView(generics.RetrieveAPIView):
     def get_object(self):
         slug_or_id = self.kwargs.get('slug')
         queryset = self.get_queryset()
-        if str(slug_or_id).isdigit():
-            obj = queryset.filter(id=int(slug_or_id)).first()
+        slug_str = str(slug_or_id).strip()
+        if slug_str.isascii() and slug_str.isdigit():
+            obj = queryset.filter(id=int(slug_str)).first()
             if obj:
                 return obj
         obj = queryset.filter(slug__iexact=slug_or_id).first()
@@ -86,8 +87,9 @@ class RestaurantMenuView(generics.GenericAPIView):
                 'categories__items'
             )
             restaurant = None
-            if str(slug).isdigit():
-                restaurant = base_qs.filter(id=int(slug)).first()
+            slug_str = str(slug).strip()
+            if slug_str.isascii() and slug_str.isdigit():
+                restaurant = base_qs.filter(id=int(slug_str)).first()
             if not restaurant:
                 restaurant = base_qs.filter(slug__iexact=slug).first()
 
@@ -312,33 +314,61 @@ from .serializers import BranchRiderSerializer
 class AdminBranchViewSet(viewsets.ModelViewSet):
     serializer_class = BranchSerializer
     permission_classes = [permissions.IsAdminUser]
+    pagination_class = None
+
+    def get_permissions(self):
+        if self.action in ('create', 'destroy'):
+            return [IsSuperUser()]
+        return [permissions.IsAdminUser()]
 
     def get_queryset(self):
         user = self.request.user
-        if user.is_superuser:
-            return Branch.objects.all()
-        from config.admin_utils import get_managed_restaurant, get_managed_branch
-        managed_branch = get_managed_branch(user)
-        if managed_branch:
-            return Branch.objects.filter(id=managed_branch.id)
-        managed_restaurant = get_managed_restaurant(user)
-        if managed_restaurant:
-            return Branch.objects.filter(restaurant=managed_restaurant)
-        return Branch.objects.none()
+        qs = Branch.objects.select_related('restaurant')
+
+        if not user.is_superuser:
+            from config.admin_utils import get_managed_restaurant, get_managed_branch
+            managed_branch = get_managed_branch(user)
+            if managed_branch:
+                qs = qs.filter(id=managed_branch.id)
+            else:
+                managed_restaurant = get_managed_restaurant(user)
+                if managed_restaurant:
+                    qs = qs.filter(restaurant=managed_restaurant)
+                else:
+                    return Branch.objects.none()
+
+        restaurant_id = self.request.query_params.get('restaurant_id')
+        if restaurant_id:
+            val = str(restaurant_id).strip()
+            if val.isascii() and val.isdigit():
+                qs = qs.filter(restaurant_id=int(val))
+            else:
+                qs = qs.filter(restaurant__slug__iexact=val)
+
+        is_active_param = self.request.query_params.get('is_active')
+        if is_active_param is not None and str(is_active_param).strip() != '':
+            val_lower = str(is_active_param).strip().lower()
+            if val_lower in ('true', '1'):
+                qs = qs.filter(is_active=True)
+            elif val_lower in ('false', '0'):
+                qs = qs.filter(is_active=False)
+
+        return qs.order_by('restaurant__name', 'name', 'id')
 
     def perform_update(self, serializer):
         user = self.request.user
         if not user.is_superuser:
             from config.admin_utils import get_managed_restaurant, get_managed_branch
+            from rest_framework.exceptions import PermissionDenied
             branch = self.get_object()
             managed_branch = get_managed_branch(user)
             if managed_branch and branch != managed_branch:
-                from rest_framework.exceptions import PermissionDenied
                 raise PermissionDenied("You do not manage this branch.")
             managed_restaurant = get_managed_restaurant(user)
             if not managed_branch and (not managed_restaurant or branch.restaurant != managed_restaurant):
-                from rest_framework.exceptions import PermissionDenied
                 raise PermissionDenied("You do not manage this branch.")
+            serializer.save(restaurant=branch.restaurant)
+            return
         serializer.save()
 
 
@@ -374,6 +404,7 @@ class MyBranchView(APIView):
 class AdminBranchRiderViewSet(viewsets.ModelViewSet):
     serializer_class = BranchRiderSerializer
     permission_classes = [permissions.IsAdminUser]
+    pagination_class = None
 
     def get_queryset(self):
         user = self.request.user
@@ -413,10 +444,10 @@ class AdminBranchRiderViewSet(viewsets.ModelViewSet):
 
         if branch_id:
             val = str(branch_id).strip()
-            if val.isdigit():
+            if val.isascii() and val.isdigit():
                 branch_q = Q(branch_id=int(val))
             else:
-                branch_q = Q(branch__slug__iexact=val) | Q(branch__name__iexact=val)
+                branch_q = Q(branch__name__iexact=val)
             
             t1_qs = base_qs.filter(branch_q)
             if status_filter:
@@ -429,7 +460,7 @@ class AdminBranchRiderViewSet(viewsets.ModelViewSet):
 
         if restaurant_id:
             val_r = str(restaurant_id).strip()
-            if val_r.isdigit():
+            if val_r.isascii() and val_r.isdigit():
                 rest_q = Q(branch__restaurant_id=int(val_r))
             else:
                 rest_q = Q(branch__restaurant__slug__iexact=val_r)
@@ -453,19 +484,27 @@ class AdminBranchRiderViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         user = self.request.user
+        branch = serializer.validated_data.get('branch')
         if not user.is_superuser:
             from config.admin_utils import get_managed_branch, get_managed_restaurant
+            from rest_framework.exceptions import PermissionDenied, ValidationError
             managed_branch = get_managed_branch(user)
-            branch = serializer.validated_data.get('branch')
+            managed_restaurant = get_managed_restaurant(user)
+            if not branch:
+                if managed_branch:
+                    branch = managed_branch
+                else:
+                    raise ValidationError({'branch': 'Branch is required.'})
             if managed_branch and branch != managed_branch:
-                from rest_framework.exceptions import PermissionDenied
                 raise PermissionDenied("You can only add riders for your managed branch.")
             elif not managed_branch:
-                managed_restaurant = get_managed_restaurant(user)
                 if not managed_restaurant or branch.restaurant != managed_restaurant:
-                    from rest_framework.exceptions import PermissionDenied
                     raise PermissionDenied("You can only add riders for branches of your managed restaurant.")
-        serializer.save()
+        else:
+            if not branch:
+                from rest_framework.exceptions import ValidationError
+                raise ValidationError({'branch': 'Branch is required.'})
+        serializer.save(branch=branch)
 
     def perform_update(self, serializer):
         user = self.request.user
@@ -590,8 +629,9 @@ class RestaurantReviewViewSet(viewsets.ModelViewSet):
         elif param_id:
             qs = qs.filter(restaurant_id=param_id)
         elif param_restaurant:
-            if str(param_restaurant).isdigit():
-                qs = qs.filter(restaurant_id=int(param_restaurant))
+            pr_str = str(param_restaurant).strip()
+            if pr_str.isascii() and pr_str.isdigit():
+                qs = qs.filter(restaurant_id=int(pr_str))
             else:
                 qs = qs.filter(restaurant__slug=param_restaurant)
 
@@ -629,8 +669,10 @@ class RestaurantReviewViewSet(viewsets.ModelViewSet):
 
         if not restaurant_obj:
             if restaurant_input:
-                if isinstance(restaurant_input, int) or (isinstance(restaurant_input, str) and str(restaurant_input).isdigit()):
-                    restaurant_obj = Restaurant.objects.filter(id=int(restaurant_input)).first()
+                if isinstance(restaurant_input, int) and not isinstance(restaurant_input, bool):
+                    restaurant_obj = Restaurant.objects.filter(id=restaurant_input).first()
+                elif isinstance(restaurant_input, str) and restaurant_input.strip().isascii() and restaurant_input.strip().isdigit():
+                    restaurant_obj = Restaurant.objects.filter(id=int(restaurant_input.strip())).first()
                 else:
                     restaurant_obj = Restaurant.objects.filter(slug=restaurant_input).first()
             elif slug:
@@ -719,7 +761,7 @@ class PlatformSettingsView(APIView):
         })
 
 
-from django.db.models import Q, Count
+from django.db.models import Q, Count, Count
 
 class PopularTagsView(APIView):
     """
@@ -898,7 +940,11 @@ class RestaurantMediaPostViewSet(viewsets.ModelViewSet):
 
         restaurant_id = self.request.query_params.get('restaurant_id')
         if restaurant_id:
-            queryset = queryset.filter(restaurant_id=restaurant_id)
+            r_val = str(restaurant_id).strip()
+            if r_val.isascii() and r_val.isdigit():
+                queryset = queryset.filter(restaurant_id=int(r_val))
+            else:
+                queryset = queryset.filter(restaurant__slug__iexact=r_val)
 
         restaurant_slug = self.request.query_params.get('restaurant_slug')
         if restaurant_slug:
@@ -906,7 +952,11 @@ class RestaurantMediaPostViewSet(viewsets.ModelViewSet):
 
         branch_id = self.request.query_params.get('branch_id')
         if branch_id:
-            queryset = queryset.filter(branch_id=branch_id)
+            b_val = str(branch_id).strip()
+            if b_val.isascii() and b_val.isdigit():
+                queryset = queryset.filter(branch_id=int(b_val))
+            else:
+                queryset = queryset.filter(branch__name__iexact=b_val)
 
         media_type = self.request.query_params.get('media_type')
         if media_type:
@@ -915,7 +965,19 @@ class RestaurantMediaPostViewSet(viewsets.ModelViewSet):
         return queryset.order_by('-created_at')
 
     def list(self, request, *args, **kwargs):
-        response = super().list(request, *args, **kwargs)
+        posts = list(self.filter_queryset(self.get_queryset()))
+        rest_ids = {p.restaurant_id for p in posts if p.restaurant_id}
+        active_counts = {}
+        if rest_ids:
+            active_counts = dict(
+                RestaurantMediaPost.objects.filter(restaurant_id__in=rest_ids, is_active=True)
+                .values_list('restaurant_id')
+                .annotate(cnt=Count('id'))
+            )
+        ctx = self.get_serializer_context()
+        ctx['active_count_map'] = active_counts
+        serializer = self.get_serializer(posts, many=True, context=ctx)
+        response = Response(serializer.data)
         response['Cache-Control'] = 'no-cache, no-store, must-revalidate, max-age=0'
         response['Pragma'] = 'no-cache'
         try:

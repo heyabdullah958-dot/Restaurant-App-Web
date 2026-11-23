@@ -71,7 +71,7 @@ class MenuItemSerializer(serializers.ModelSerializer):
             
         if branch_id:
             val = str(branch_id).strip()
-            if val.isdigit():
+            if val.isascii() and val.isdigit():
                 bid = int(val)
                 # Use context map if available
                 overrides = self.context.get('branch_overrides_map')
@@ -208,11 +208,18 @@ class AbsoluteImageField(serializers.ImageField):
 
 
 class BranchSerializer(serializers.ModelSerializer):
+    restaurant_id = serializers.ReadOnlyField(source='restaurant.id')
+    restaurant_name = serializers.ReadOnlyField(source='restaurant.name')
     is_currently_open = serializers.SerializerMethodField()
 
     class Meta:
         model = Branch
-        fields = ('id', 'restaurant', 'name', 'address', 'phone', 'is_active', 'is_dine_in_enabled', 'area_keywords', 'latitude', 'longitude', 'delivery_radius_km', 'is_currently_open')
+        fields = (
+            'id', 'restaurant', 'restaurant_id', 'restaurant_name',
+            'name', 'address', 'phone', 'is_active', 'is_dine_in_enabled',
+            'area_keywords', 'latitude', 'longitude', 'delivery_radius_km',
+            'is_currently_open',
+        )
 
     def get_is_currently_open(self, obj):
         restaurant = obj.restaurant
@@ -274,8 +281,8 @@ class BranchRiderSerializer(serializers.ModelSerializer):
                 return getattr(obj, '_is_cross_brand', False)
             target_rest = request.query_params.get('restaurant_id')
             if not target_rest and request.query_params.get('branch_id'):
-                target_branch = request.query_params.get('branch_id')
-                if str(target_branch).isdigit():
+                target_branch = str(request.query_params.get('branch_id')).strip()
+                if target_branch.isascii() and target_branch.isdigit():
                     from restaurants.models import Branch
                     b = Branch.objects.filter(id=int(target_branch)).first()
                     if b:
@@ -515,6 +522,46 @@ class RestaurantMediaPostSerializer(serializers.ModelSerializer):
     def get_active_count_for_restaurant(self, obj):
         if not obj.restaurant_id:
             return 0
-        return RestaurantMediaPost.objects.filter(restaurant_id=obj.restaurant_id, is_active=True).count()
+        active_map = self.context.get('active_count_map') if self.context else None
+        if active_map is not None:
+            return active_map.get(obj.restaurant_id, 0)
+        if not hasattr(self, '_active_count_cache'):
+            self._active_count_cache = {}
+        if obj.restaurant_id not in self._active_count_cache:
+            self._active_count_cache[obj.restaurant_id] = RestaurantMediaPost.objects.filter(
+                restaurant_id=obj.restaurant_id,
+                is_active=True,
+            ).count()
+        return self._active_count_cache[obj.restaurant_id]
+
+    def to_representation(self, instance):
+        ret = super().to_representation(instance)
+        from .media_service import build_cloudinary_video_thumbnail
+
+        raw_thumb = str(ret.get('thumbnail_url') or '').strip()
+        media_url = str(ret.get('media_url') or '').strip()
+        media_type = str(ret.get('media_type') or 'VIDEO').upper()
+
+        resolved_thumb = ''
+        if raw_thumb and 'unsplash.com' not in raw_thumb.lower():
+            if '/video/upload/' in raw_thumb and '/video/upload/so_0' not in raw_thumb:
+                resolved_thumb = build_cloudinary_video_thumbnail(raw_thumb) or raw_thumb
+            else:
+                resolved_thumb = raw_thumb
+
+        if not resolved_thumb:
+            if media_type == 'VIDEO':
+                resolved_thumb = build_cloudinary_video_thumbnail(media_url)
+            elif media_type == 'IMAGE' and media_url:
+                resolved_thumb = media_url
+
+        if not resolved_thumb and getattr(instance, 'linked_menu_item', None) and getattr(instance.linked_menu_item, 'image', None):
+            resolved_thumb = build_absolute_image_url(instance.linked_menu_item.image, self.context) or ''
+
+        if not resolved_thumb and getattr(instance, 'restaurant', None) and getattr(instance.restaurant, 'logo', None):
+            resolved_thumb = build_absolute_image_url(instance.restaurant.logo, self.context) or ''
+
+        ret['thumbnail_url'] = resolved_thumb
+        return ret
 
 

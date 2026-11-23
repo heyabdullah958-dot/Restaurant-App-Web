@@ -79,7 +79,7 @@ class Command(BaseCommand):
                 updated_count += 1
             self.stdout.write(self.style.SUCCESS(f'Updated {items.count()} items for Tandoori Stop.'))
 
-        # 3. Dine At Blue
+        # 3. Blue
         blue = Restaurant.objects.filter(slug='dineatblue').first()
         if blue:
             items = MenuItem.objects.filter(category__restaurant=blue)
@@ -87,7 +87,7 @@ class Command(BaseCommand):
                 item.options = BLUE_SEAFOOD_ADDONS
                 item.save(update_fields=['options'])
                 updated_count += 1
-            self.stdout.write(self.style.SUCCESS(f'Updated {items.count()} items for Dine At Blue.'))
+            self.stdout.write(self.style.SUCCESS(f'Updated {items.count()} items for Blue.'))
 
         # 4. Get A Fomo
         fomo = Restaurant.objects.filter(slug='getafomo').first()

@@ -1,5 +1,5 @@
 """
-AuditLogMixin — FoodSphere Admin
+AuditLogMixin — GetFood Partner Admin
 Mixin for Django ModelAdmin classes to automatically log save and delete actions.
 """
 from config.models import AdminAuditLog

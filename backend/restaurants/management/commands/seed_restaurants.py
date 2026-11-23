@@ -479,13 +479,12 @@ class Command(BaseCommand):
         
         for brand_data in brands:
             menu = brand_data.pop("menu")
+            brand_cover = brand_data.pop("cover_image", None)
+            brand_logo = brand_data.pop("logo", None)
             name = brand_data["name"]
             slug = slugify(name)
             
             is_active_brand = slug in ['tandooristoppk', 'jushhpk', 'getafomo', 'dineatblue']
-            # Default brand logos and covers
-            brand_cover = None
-            brand_logo = None
             if slug == 'dineatblue':
                 brand_data["name"] = "Blue"
                 brand_cover = "https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/foodsphere/dineatblue/blue_seafood_platter.png"

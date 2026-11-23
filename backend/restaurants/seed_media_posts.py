@@ -12,7 +12,7 @@ from restaurants.models import Restaurant, MenuItem, RestaurantMediaPost
 def seed():
     print("Seeding Dine-In Media Posts...")
     
-    # 1. Dine At Blue
+    # 1. Blue
     try:
         dab = Restaurant.objects.get(slug='dineatblue')
         platter_item = MenuItem.objects.filter(category__restaurant=dab, name__icontains='Platter').first()
@@ -49,9 +49,9 @@ def seed():
         post2.media_url = 'https://res.cloudinary.com/qodsfm34/video/upload/v1793799316/foodsphere/reels/reel_2.mp4'
         post2.thumbnail_url = 'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/foodsphere/dineatblue/kunafa_prawns.png'
         post2.save()
-        print("[OK] Dine At Blue posts seeded")
+        print("[OK] Blue posts seeded")
     except Restaurant.DoesNotExist:
-        print("[FAIL] Dine At Blue restaurant not found")
+        print("[FAIL] Blue restaurant not found")
 
     # 2. Tandoori Stop
     try:

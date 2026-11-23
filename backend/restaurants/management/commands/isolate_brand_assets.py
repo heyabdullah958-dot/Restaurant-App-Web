@@ -2,12 +2,12 @@ from django.core.management.base import BaseCommand
 from restaurants.models import Restaurant, MenuItem
 
 class Command(BaseCommand):
-    help = "Enforces 100% strict brand isolation on Dine At Blue menu items by replacing foreign/Jushh assets with Blue assets."
+    help = "Enforces 100% strict brand isolation on Blue menu items by replacing foreign/Jushh assets with Blue assets."
 
     def handle(self, *args, **options):
         blue = Restaurant.objects.filter(slug='dineatblue').first()
         if not blue:
-            self.stdout.write(self.style.ERROR("Dine At Blue not found."))
+            self.stdout.write(self.style.ERROR("Blue not found."))
             return
 
         blue_logo = "https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/foodsphere/dineatblue/logo.png"
@@ -34,4 +34,4 @@ class Command(BaseCommand):
                 count += 1
                 self.stdout.write(f"Sanitized: {item.name} -> {item.image}")
 
-        self.stdout.write(self.style.SUCCESS(f"Successfully sanitized {count} Dine At Blue menu items in database."))
+        self.stdout.write(self.style.SUCCESS(f"Successfully sanitized {count} Blue menu items in database."))

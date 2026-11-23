@@ -1,6 +1,15 @@
 from django.urls import path
 from .views import UserRegisterView, GuestAuthView, GoogleAuthView, UserProfileView, LoyaltyHistoryView, CustomTokenObtainPairView, CustomTokenRefreshView, LogoutView, ChangeOwnPasswordView, ForgotPasswordView, ResetPasswordConfirmView
-from .admin_views import AdminCustomerListView, AdminCustomerLoyaltyView, AdminCustomerDetailView, AdminManagerListView, AdminManagerChangePasswordView, AdminManagerCreateView, AdminBranchListView, UserFirstPasswordChangeView
+from .admin_views import (
+    AdminCustomerListView,
+    AdminCustomerLoyaltyView,
+    AdminCustomerDetailView,
+    AdminManagerListView,
+    AdminManagerDetailView,
+    AdminManagerChangePasswordView,
+    AdminManagerCreateView,
+    UserFirstPasswordChangeView,
+)
 from config.analytics_views import PlatformAnalyticsView, RestaurantAnalyticsView
 from config.notification_views import SendNotificationView, NotificationHistoryView, PublicBroadcastListView
 
@@ -32,7 +41,7 @@ urlpatterns = [
     path('managers/', AdminManagerListView.as_view(), name='manager_list'),
     path('admin/managers/', AdminManagerListView.as_view(), name='admin_manager_list'),
     path('admin/managers/create/', AdminManagerCreateView.as_view(), name='admin_manager_create'),
-    path('admin/branches/', AdminBranchListView.as_view(), name='admin_branch_list'),
+    path('admin/managers/<int:pk>/', AdminManagerDetailView.as_view(), name='admin_manager_detail'),
     path('admin/managers/<int:pk>/change-password/', AdminManagerChangePasswordView.as_view(), name='admin_manager_change_password'),
 
 

@@ -1,5 +1,5 @@
 """
-Config App Admin — FoodSphere
+Config App Admin — GetFood Partner
 Registers the AdminAuditLog model with the Django admin site.
 """
 from django.contrib import admin

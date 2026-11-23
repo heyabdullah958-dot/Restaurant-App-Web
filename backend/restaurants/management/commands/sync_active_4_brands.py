@@ -95,7 +95,7 @@ class Command(BaseCommand):
 
         # Seed full menu and attach images for Blue
         if blue:
-            self.stdout.write("Seeding & updating full Dine At Blue catalog and images...")
+            self.stdout.write("Seeding & updating full Blue catalog and images...")
             from restaurants.management.commands.seed_restaurants import Command as SeedCommand
             # Populate Blue's categories and items
             blue_menu = {

@@ -164,7 +164,7 @@ def create_restaurant_manager_auth(sender, instance, created, **kwargs):
         User = get_user_model()
         group_name = f"manager_{instance.slug}"
         username = f"manager_{instance.slug}"
-        email = f"manager.{instance.slug}@foodsphere.com"
+        email = f"manager.{instance.slug}@getfoodpk.com"
         password = f"{instance.slug}@2025"
 
         # 1. Create or get Group

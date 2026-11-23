@@ -232,9 +232,9 @@ EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
 EMAIL_HOST = config('EMAIL_HOST', default='smtp.gmail.com')
 EMAIL_PORT = config('EMAIL_PORT', default=587, cast=int)
 EMAIL_USE_TLS = config('EMAIL_USE_TLS', default=True, cast=bool)
-EMAIL_HOST_USER = config('EMAIL_HOST_USER', default='foodsphere.support@gmail.com')
+EMAIL_HOST_USER = config('EMAIL_HOST_USER', default='support@getfoodpk.com')
 EMAIL_HOST_PASSWORD = config('EMAIL_HOST_PASSWORD', default='')
-DEFAULT_FROM_EMAIL = config('DEFAULT_FROM_EMAIL', default='FoodSphere <foodsphere.support@gmail.com>')
+DEFAULT_FROM_EMAIL = config('DEFAULT_FROM_EMAIL', default='GetFood <support@getfoodpk.com>')
 
 if _CLOUDINARY_ACTIVE:
     cloudinary.config(
@@ -391,11 +391,11 @@ CSRF_COOKIE_SECURE = not DEBUG
 # Jazzmin Admin Panel Configuration
 JAZZMIN_SETTINGS = {
     # Window/Tab Title
-    "site_title": "FoodSphere HQ",
-    "site_header": "FoodSphere",
-    "site_brand": "FoodSphere",
+    "site_title": "GetFood Partner HQ",
+    "site_header": "GetFood Partner",
+    "site_brand": "GetFood Partner",
     "welcome_sign": "Welcome back, Commander 🚀",
-    "copyright": "© 2026 FoodSphere Ltd. All rights reserved.",
+    "copyright": "© 2026 GetFood. All rights reserved.",
 
     # Logo — uses site_brand text if no logo file exists
     "site_logo": None,

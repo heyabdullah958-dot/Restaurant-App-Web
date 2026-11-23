@@ -113,8 +113,10 @@ class Step1OptimizationsTestCase(APITestCase):
         self.assertEqual(order3.display_order_id, "TS-LC-1003")
 
     def test_order_track_view_throttle_exempt(self):
-        """Verify OrderTrackView has empty throttle_classes to prevent HTTP 429 on live polling."""
-        self.assertEqual(OrderTrackView.throttle_classes, [])
+        """Verify OrderTrackView attaches OrderTrackingThrottle (120/minute) to allow live polling."""
+        from config.throttles import OrderTrackingThrottle
+        self.assertEqual(OrderTrackView.throttle_classes, [OrderTrackingThrottle])
+        self.assertEqual(OrderTrackingThrottle.rate, '120/minute')
 
         order = Order.objects.create(
             user=self.user,
@@ -125,11 +127,12 @@ class Step1OptimizationsTestCase(APITestCase):
             delivery_address="Tracking Test St"
         )
 
-        # Anonymous client request
+        # Anonymous client polling requests succeed without 429
         anon_client = self.client_class()
-        res = anon_client.get(f"/api/orders/{order.display_order_id}/track/")
-        self.assertEqual(res.status_code, status.HTTP_200_OK)
-        self.assertEqual(res.data['data']['display_order_id'], order.display_order_id)
+        for _ in range(3):
+            res = anon_client.get(f"/api/orders/{order.display_order_id}/track/")
+            self.assertEqual(res.status_code, status.HTTP_200_OK)
+            self.assertEqual(res.data['data']['display_order_id'], order.display_order_id)
 
     def test_order_creation_with_background_notifications(self):
         """Verify order creation API returns 201 immediately with async thread pool."""

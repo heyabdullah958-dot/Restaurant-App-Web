@@ -1,6 +1,6 @@
 """
-Analytics API Views — FoodSphere
-REST endpoints consumed by the React admin dashboard.
+Analytics API Views — GetFood Partner
+REST endpoints consumed by the React admin dashboard and Partner app.
 Requires IsAdminUser (is_staff=True) permission.
 """
 from rest_framework.views import APIView
@@ -11,7 +11,7 @@ from django.db.models.functions import TruncDate
 from django.utils import timezone
 from datetime import timedelta
 from orders.models import Order
-from restaurants.models import Restaurant, Branch, BranchRider
+from restaurants.models import Restaurant, Branch, BranchRider, RestaurantReview
 from users.models import User, ManagerProfile
 
 
@@ -150,7 +150,13 @@ class RestaurantAnalyticsView(APIView):
         except Restaurant.DoesNotExist:
             return Response({'error': 'Restaurant not found'}, status=404)
 
-        orders_30d = Order.objects.filter(restaurant=restaurant, created_at__date__gte=last_30)
+        summary_agg = Order.objects.filter(restaurant=restaurant).aggregate(
+            orders_today=Count('id', filter=Q(created_at__date=today)),
+            orders_7d=Count('id', filter=Q(created_at__date__gte=last_7)),
+            orders_30d=Count('id', filter=Q(created_at__date__gte=last_30)),
+            revenue_30d=Sum('total', filter=Q(created_at__date__gte=last_30, status='delivered')),
+            avg_order=Avg('total', filter=Q(created_at__date__gte=last_30, status='delivered')),
+        )
 
         # Daily breakdown (efficient single-query approach, delivered revenue)
         restaurant_orders_7d = Order.objects.filter(
@@ -174,22 +180,71 @@ class RestaurantAnalyticsView(APIView):
                 'revenue': float(stat['revenue_sum'] or 0) if stat else 0.0,
             })
 
-        brand_revenue_30d = float(orders_30d.filter(status='delivered').aggregate(Sum('total'))['total__sum'] or 0)
+        brand_revenue_30d = float(summary_agg['revenue_30d'] or 0)
         from config.admin_utils import get_managed_branch
         managed_branch = get_managed_branch(request.user) if not request.user.is_superuser else None
         if managed_branch and managed_branch.restaurant_id == restaurant.id:
-            branches = Branch.objects.filter(id=managed_branch.id)
+            branches_list = list(Branch.objects.filter(id=managed_branch.id))
         else:
-            branches = Branch.objects.filter(restaurant=restaurant)
-        branch_stats = []
+            branches_list = list(Branch.objects.filter(restaurant=restaurant))
 
-        for b in branches:
-            b_orders_30d = Order.objects.filter(branch=b, created_at__date__gte=last_30)
-            b_rev = float(b_orders_30d.filter(status='delivered').aggregate(Sum('total'))['total__sum'] or 0)
-            b_orders_count = b_orders_30d.count()
-            manager = ManagerProfile.objects.filter(branch=b).first()
-            active_riders = BranchRider.objects.filter(branch=b, is_active=True).count()
+        branch_ids = [b.id for b in branches_list]
+        branch_30d_map = {}
+        branch_manager_map = {}
+        branch_riders_map = {}
+        if branch_ids:
+            branch_30d_rows = (
+                Order.objects.filter(branch_id__in=branch_ids, created_at__date__gte=last_30)
+                .values('branch_id')
+                .annotate(
+                    orders_count=Count('id'),
+                    rev_sum=Sum('total', filter=Q(status='delivered')),
+                )
+            )
+            branch_30d_map = {row['branch_id']: row for row in branch_30d_rows}
+
+            for mp in (
+                ManagerProfile.objects.filter(branch_id__in=branch_ids)
+                .select_related('user')
+                .order_by('id')
+            ):
+                if mp.branch_id not in branch_manager_map:
+                    branch_manager_map[mp.branch_id] = mp.user.username if mp.user else 'Unassigned'
+
+            rider_rows = (
+                BranchRider.objects.filter(branch_id__in=branch_ids, is_active=True)
+                .values('branch_id')
+                .annotate(cnt=Count('id'))
+            )
+            branch_riders_map = {row['branch_id']: row['cnt'] for row in rider_rows}
+
+        delivery_qs = Order.objects.filter(
+            restaurant=restaurant,
+            order_type='DELIVERY',
+            status='delivered',
+            delivered_at__isnull=False,
+        )
+        if managed_branch and managed_branch.restaurant_id == restaurant.id:
+            delivery_qs = delivery_qs.filter(branch=managed_branch)
+
+        durations = []
+        branch_durations_map = {}
+        for b_id, created, deliv in delivery_qs.values_list('branch_id', 'created_at', 'delivered_at'):
+            if created and deliv:
+                dur = max(0.0, (deliv - created).total_seconds() / 60.0)
+                durations.append(dur)
+                if b_id is not None:
+                    branch_durations_map.setdefault(b_id, []).append(dur)
+
+        branch_stats = []
+        for b in branches_list:
+            b_agg = branch_30d_map.get(b.id) or {}
+            b_rev = float(b_agg.get('rev_sum') or 0)
+            b_orders_count = int(b_agg.get('orders_count') or 0)
+            active_riders = int(branch_riders_map.get(b.id) or 0)
             rev_share = round((b_rev / brand_revenue_30d * 100), 1) if brand_revenue_30d > 0 else 0.0
+            b_deliv_durations = branch_durations_map.get(b.id, [])
+            b_avg_delivery = round(sum(b_deliv_durations) / len(b_deliv_durations), 1) if b_deliv_durations else None
 
             branch_stats.append({
                 'id': b.id,
@@ -200,18 +255,42 @@ class RestaurantAnalyticsView(APIView):
                 'orders_30d': b_orders_count,
                 'revenue_30d': b_rev,
                 'revenue_share_pct': rev_share,
-                'manager_username': manager.user.username if manager and manager.user else 'Unassigned',
+                'manager_username': branch_manager_map.get(b.id, 'Unassigned'),
                 'active_riders_count': active_riders,
+                'avg_delivery_minutes': b_avg_delivery,
+                'delivered_delivery_count': len(b_deliv_durations),
             })
+
+        review_agg = RestaurantReview.objects.filter(restaurant=restaurant).aggregate(
+            avg_rating=Avg('rating'),
+            review_count=Count('id'),
+        )
+        verified_reviews_count = int(review_agg['review_count'] or 0)
+        verified_rating = (
+            round(float(review_agg['avg_rating']), 2)
+            if verified_reviews_count > 0 and review_agg['avg_rating'] is not None
+            else None
+        )
+
+        delivered_delivery_count = len(durations)
+        avg_delivery_minutes = (
+            round(sum(durations) / delivered_delivery_count, 1)
+            if delivered_delivery_count > 0
+            else None
+        )
 
         return Response({
             'restaurant': {'id': restaurant.id, 'name': restaurant.name, 'slug': restaurant.slug},
             'summary': {
-                'orders_today': Order.objects.filter(restaurant=restaurant, created_at__date=today).count(),
-                'orders_7d': Order.objects.filter(restaurant=restaurant, created_at__date__gte=last_7).count(),
-                'orders_30d': orders_30d.count(),
+                'orders_today': int(summary_agg['orders_today'] or 0),
+                'orders_7d': int(summary_agg['orders_7d'] or 0),
+                'orders_30d': int(summary_agg['orders_30d'] or 0),
                 'revenue_30d': brand_revenue_30d,
-                'avg_order': float(orders_30d.filter(status='delivered').aggregate(Avg('total'))['total__avg'] or 0),
+                'avg_order': float(summary_agg['avg_order'] or 0),
+                'verified_rating': verified_rating,
+                'verified_reviews_count': verified_reviews_count,
+                'avg_delivery_minutes': avg_delivery_minutes,
+                'delivered_delivery_count': delivered_delivery_count,
             },
             'daily_trend': daily_trend,
             'branches': branch_stats,
