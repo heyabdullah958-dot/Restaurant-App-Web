@@ -172,172 +172,31 @@ class ConfirmCODPaymentView(APIView):
 class CreateStripePaymentIntentView(APIView):
     """
     POST /api/payments/stripe/create/
-    DISABLED — Stripe removed. Use PayFast or COD instead.
+    DISABLED — Online card payments are disabled for v1 Launch. Use Cash on Delivery (COD).
     """
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
-        order_id = request.data.get('order_id')
-        if not order_id:
-            return Response({
-                'success': False,
-                'message': 'order_id is required'
-            }, status=status.HTTP_400_BAD_REQUEST)
-
-        order = get_order_by_identifier(order_id)
-        if not order:
-            return Response({
-                'success': False,
-                'message': 'Order not found'
-            }, status=status.HTTP_404_NOT_FOUND)
-
-        try:
-            has_perm, perm_err = check_order_ownership(order, request)
-            if not has_perm:
-                return Response({
-                    'success': False,
-                    'message': perm_err or 'You do not have permission for this order.'
-                }, status=status.HTTP_403_FORBIDDEN)
-
-            host = request.build_absolute_uri('/')[:-1]
-
-            # Create a Stripe Checkout Session, expanding the payment_intent
-            session = stripe.checkout.Session.create(
-                payment_method_types=['card'],
-                line_items=[{
-                    'price_data': {
-                        'currency': 'pkr',
-                        'product_data': {
-                            'name': f"GetFood Order #{order.id}",
-                        },
-                        'unit_amount': int(round(order.total)),  # PKR is zero-decimal in Stripe
-                    },
-                    'quantity': 1,
-                }],
-                mode='payment',
-                success_url=f"{host}/api/payments/stripe/success/?order_id={order.id}",
-                cancel_url=f"{host}/api/payments/stripe/cancel/?order_id={order.id}",
-                metadata={'order_id': str(order.id)},
-                payment_intent_data={
-                    'metadata': {'order_id': str(order.id)}
-                },
-                expand=['payment_intent']
-            )
-
-            client_secret = session.payment_intent.client_secret if session.payment_intent else None
-            payment_intent_id = session.payment_intent.id if session.payment_intent else session.id
-
-            # Record pending Stripe payment in database
-            payment, created = Payment.objects.update_or_create(
-                order=order,
-                method='stripe',
-                defaults={
-                    'amount': order.total,
-                    'status': 'pending',
-                    'transaction_id': payment_intent_id,
-                    'gateway_response': {
-                        'session_id': session.id,
-                        'payment_intent_id': payment_intent_id
-                    }
-                }
-            )
-
-            return Response({
-                'success': True,
-                'client_secret': client_secret,
-                'checkout_url': session.url,
-                'publishable_key': getattr(settings, 'STRIPE_PUBLISHABLE_KEY', ''),
-                'payment': PaymentSerializer(payment).data
-            })
-
-        except Order.DoesNotExist:
-            return Response({
-                'success': False,
-                'message': 'Order not found'
-            }, status=status.HTTP_404_NOT_FOUND)
-        except stripe.error.StripeError as e:
-            logger.error(f"Stripe SDK Error: {str(e)}")
-            return Response({
-                'success': False,
-                'message': f"Stripe gateway error: {str(e)}"
-            }, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            logger.error(f"Stripe initialization error: {str(e)}")
-            return Response({
-                'success': False,
-                'message': f"Stripe service error: {str(e)}"
-            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({
+            'success': False,
+            'detail': 'Online card payments are not currently enabled.',
+            'message': 'Online card payments are not currently enabled.',
+        }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
 
 class ConfirmStripePaymentView(APIView):
     """
     POST /api/payments/stripe/confirm/
-    Verifies payment success on the server-side after mobile checkout completion.
+    DISABLED — Online card payments are disabled for v1 Launch. Use Cash on Delivery (COD).
     """
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
-        payment_intent_id = request.data.get('payment_intent_id')
-        if not payment_intent_id:
-            return Response({
-                'success': False,
-                'message': 'payment_intent_id is required'
-            }, status=status.HTTP_400_BAD_REQUEST)
-
-        try:
-            intent = stripe.PaymentIntent.retrieve(payment_intent_id)
-            if intent.status == 'succeeded':
-                order_id = intent.metadata.get('order_id')
-                order = get_order_by_identifier(order_id)
-                if not order:
-                    return Response({
-                        'success': False,
-                        'message': 'Order not found for this intent.'
-                    }, status=status.HTTP_404_NOT_FOUND)
-
-                has_perm, perm_err = check_order_ownership(order, request)
-                if not has_perm:
-                    return Response({
-                        'success': False,
-                        'message': perm_err or 'You do not have permission for this order.'
-                    }, status=status.HTTP_403_FORBIDDEN)
-
-                payment = Payment.objects.get(order=order, method='stripe', transaction_id=payment_intent_id)
-                payment.status = 'completed'
-                payment.gateway_response = intent
-                payment.save()
-
-                # Transition order status to received
-                if order.status == 'pending':
-                    order.status = 'received'
-                    order.save()
-
-                return Response({
-                    'success': True,
-                    'message': 'Stripe payment confirmed successfully',
-                    'payment': PaymentSerializer(payment).data
-                })
-            else:
-                return Response({
-                    'success': False,
-                    'message': f"Stripe payment failed/incomplete. Status: '{intent.status}'"
-                }, status=status.HTTP_400_BAD_REQUEST)
-
-        except stripe.error.StripeError as e:
-            return Response({
-                'success': False,
-                'message': str(e)
-            }, status=status.HTTP_400_BAD_REQUEST)
-        except (Order.DoesNotExist, Payment.DoesNotExist) as e:
-            return Response({
-                'success': False,
-                'message': 'Order or payment record not found for this intent.'
-            }, status=status.HTTP_404_NOT_FOUND)
-        except Exception as e:
-            return Response({
-                'success': False,
-                'message': str(e)
-            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({
+            'success': False,
+            'detail': 'Online card payments are not currently enabled.',
+            'message': 'Online card payments are not currently enabled.',
+        }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
 
 @method_decorator(csrf_exempt, name='dispatch')
@@ -661,6 +520,16 @@ class CreatePayFastPaymentView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
+        is_sandbox = getattr(settings, 'PAYFAST_IS_SANDBOX', True)
+        merchant_id = str(getattr(settings, 'PAYFAST_MERCHANT_ID', '') or '').strip()
+        payfast_host = str(getattr(settings, 'PAYFAST_HOST', '') or '').lower()
+        if is_sandbox or merchant_id in ('', '10000100') or 'sandbox' in payfast_host:
+            return Response({
+                'success': False,
+                'detail': 'Online PayFast payments are not currently enabled.',
+                'message': 'Online PayFast payments are not currently enabled.',
+            }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
         order_id = request.data.get('order_id')
         if not order_id:
             return Response({
@@ -731,7 +600,6 @@ class CreatePayFastPaymentView(APIView):
             }, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             logger.error(f"PayFast URL creation failed: {str(e)}")
-            from django.conf import settings
             msg = str(e) if settings.DEBUG else "Payment service encountered a temporary issue. Please try again."
             return Response({
                 'success': False,
