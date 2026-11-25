@@ -1,9 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import {
   View,
   Text,
   StyleSheet,
-  SafeAreaView,
   StatusBar,
   ScrollView,
   TouchableOpacity,
@@ -11,68 +10,123 @@ import {
   ActivityIndicator,
   Platform,
 } from 'react-native';
-import { COLORS, SPACING, RADIUS, SHADOWS, TYPOGRAPHY } from '../../theme';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
+import { COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../../theme';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { fetchOrdersThunk } from '../../store/orderSlice';
-import { fetchRestaurants, fetchReviews, AdminOrder, CustomerReview } from '../../services/api';
-import { Card, StatusBadge, SlaBadge, ErrorState, EmptyState, LoadingState } from '../../components/ui';
+import {
+  fetchRestaurants,
+  fetchReviews,
+  fetchRestaurantAnalytics,
+  AdminOrder,
+  RestaurantAnalyticsData,
+} from '../../services/api';
+import { Card, StatusBadge, SlaBadge, ErrorState, EmptyState } from '../../components/ui';
 
 type Timeframe = 'today' | 'week' | 'month' | 'all';
 
+const formatBrandName = (name?: string, slug?: string): string => {
+  if (slug === 'dineatblue' || /dine\s*at\s*blue/i.test(name || '')) return 'Blue';
+  if (slug === 'getafomo' || /get\s*a\s*fomo/i.test(name || '')) return 'Fomo';
+  return name || 'Restaurant Workspace';
+};
+
 export const BranchDashboardScreen = ({ navigation }: any) => {
   const dispatch = useAppDispatch();
-  const { user, restaurantId, branchId } = useAppSelector((state) => state.auth);
-  const { orders, isLoading, isRefreshing, error } = useAppSelector((state) => state.orders);
+  const { restaurantId, branchId } = useAppSelector((state) => state.auth);
+  const { orders, isRefreshing, error } = useAppSelector((state) => state.orders);
 
   // Global background polling is handled by root App.tsx (15s interval)
   const [timeframe, setTimeframe] = useState<Timeframe>('today');
   const [restaurantData, setRestaurantData] = useState<any | null>(null);
   const [branchDetail, setBranchDetail] = useState<any | null>(null);
-  const [loadingRestaurant, setLoadingRestaurant] = useState(false);
+  const [restaurantAnalytics, setRestaurantAnalytics] = useState<RestaurantAnalyticsData | null>(null);
 
   const [reviews, setReviews] = useState<any[]>([]);
   const [loadingReviews, setLoadingReviews] = useState(false);
 
-  const loadDashboardData = async (isRefresh: boolean = false) => {
-    dispatch(fetchOrdersThunk({ isRefresh }));
-    if (!restaurantData) {
-      setLoadingRestaurant(true);
-      try {
-        const res = await fetchRestaurants();
-        const found = (res.results || []).find((r) => Number(r.id) === Number(restaurantId));
-        if (found) {
-          setRestaurantData(found);
-          const br = (found.branches || []).find((b: any) => Number(b.id) === Number(branchId));
-          setBranchDetail(br || null);
-        }
-      } catch (err) {
-        console.warn('Failed to fetch restaurant info:', err);
-      } finally {
-        setLoadingRestaurant(false);
+  const hasMountedRef = useRef(false);
+  const restaurantDataRef = useRef<any | null>(null);
+
+  const loadDashboardData = useCallback(
+    async (isRefresh: boolean = false, silent: boolean = false) => {
+      dispatch(fetchOrdersThunk({ isRefresh, silent }));
+
+      const promises: Promise<any>[] = [];
+
+      if (!restaurantDataRef.current || isRefresh) {
+        promises.push(
+          fetchRestaurants()
+            .then((res) => {
+              const found = (res.results || []).find((r) => Number(r.id) === Number(restaurantId));
+              if (found) {
+                restaurantDataRef.current = found;
+                setRestaurantData(found);
+                const br = (found.branches || []).find((b: any) => Number(b.id) === Number(branchId));
+                setBranchDetail(br || null);
+              }
+            })
+            .catch((err) => {
+              console.warn('Failed to fetch restaurant info:', err);
+            })
+        );
       }
-    }
 
-    if (restaurantId) {
-      setLoadingReviews(true);
-      fetchReviews({ restaurant_id: restaurantId })
-        .then((revs) => setReviews(revs))
-        .catch(() => setReviews([]))
-        .finally(() => setLoadingReviews(false));
-    }
-  };
+      if (restaurantId) {
+        if (!silent) setLoadingReviews(true);
+        promises.push(
+          fetchReviews({ restaurant_id: restaurantId })
+            .then((revs) => setReviews(revs))
+            .catch(() => {
+              if (!silent) setReviews([]);
+            })
+            .finally(() => {
+              if (!silent) setLoadingReviews(false);
+            })
+        );
 
-  useEffect(() => {
-    loadDashboardData(false);
-  }, [restaurantId]);
+        promises.push(
+          fetchRestaurantAnalytics(Number(restaurantId))
+            .then((analyticsRes) => setRestaurantAnalytics(analyticsRes))
+            .catch((err) => {
+              console.warn('Failed to fetch restaurant analytics:', err);
+            })
+        );
+      }
+
+      await Promise.allSettled(promises);
+    },
+    [dispatch, restaurantId, branchId]
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      const isInitialMount = !hasMountedRef.current;
+      hasMountedRef.current = true;
+      loadDashboardData(false, !isInitialMount);
+    }, [loadDashboardData])
+  );
 
   const handleRefresh = () => {
-    loadDashboardData(true);
+    loadDashboardData(true, false);
   };
 
-  // Stat 1: Pending Live Orders
+  // Order counts for KPI & smart tab navigation
   const pendingOrdersCount = orders.filter(
     (o) => o.status === 'received' || o.status === 'preparing' || o.status === 'out_for_delivery'
   ).length;
+  const deliveredOrdersCount = orders.filter((o) => o.status === 'delivered').length;
+  const cancelledOrdersCount = orders.filter((o) => o.status === 'cancelled').length;
+
+  const bestNonEmptyTab: 'active' | 'delivered' | 'cancelled' =
+    pendingOrdersCount > 0
+      ? 'active'
+      : deliveredOrdersCount > 0
+      ? 'delivered'
+      : cancelledOrdersCount > 0
+      ? 'cancelled'
+      : 'active';
 
   // Stat 2: Sales with Timeframe filter (Delivered-Only Revenue Accounting)
   const calculateRevenue = () => {
@@ -97,19 +151,55 @@ export const BranchDashboardScreen = ({ navigation }: any) => {
 
   const revenueTotal = calculateRevenue();
 
-  // Stat 3 & 4: Static from restaurant config
-  const avgDeliveryTime = restaurantData
-    ? `${restaurantData.delivery_time_min || 20}-${restaurantData.delivery_time_max || 40} mins`
-    : '25-40 mins';
+  // Stat 3 & 4: Real backend-computed analytics metrics with honest empty states
+  const verifiedReviewsCount = Number(
+    restaurantAnalytics?.summary?.verified_reviews_count ??
+      restaurantAnalytics?.verified_reviews_count ??
+      reviews.length ??
+      0
+  );
+  const verifiedRating =
+    restaurantAnalytics?.summary?.verified_rating ??
+    restaurantAnalytics?.verified_rating ??
+    null;
 
-  const ratingDisplay = restaurantData?.rating && Number(restaurantData.rating) > 0
-    ? `${Number(restaurantData.rating).toFixed(1)} / 5.0`
-    : '4.8 / 5.0';
+  const deliveredDeliveryCount = Number(
+    restaurantAnalytics?.summary?.delivered_delivery_count ??
+      restaurantAnalytics?.delivered_delivery_count ??
+      0
+  );
+  const avgDeliveryMinutes =
+    restaurantAnalytics?.summary?.avg_delivery_minutes ??
+    restaurantAnalytics?.avg_delivery_minutes ??
+    null;
+
+  const hasAvgDelivery =
+    deliveredDeliveryCount > 0 &&
+    avgDeliveryMinutes !== null &&
+    avgDeliveryMinutes !== undefined &&
+    Number.isFinite(Number(avgDeliveryMinutes));
+
+  const avgDeliveryTime = hasAvgDelivery ? `${Math.round(Number(avgDeliveryMinutes))} mins` : '--';
+  const avgDeliverySubText = hasAvgDelivery
+    ? `${deliveredDeliveryCount} completed ${deliveredDeliveryCount === 1 ? 'delivery' : 'deliveries'}`
+    : 'No data yet';
+
+  const hasVerifiedRating =
+    verifiedReviewsCount > 0 &&
+    verifiedRating !== null &&
+    verifiedRating !== undefined &&
+    Number.isFinite(Number(verifiedRating)) &&
+    Number(verifiedRating) > 0;
+
+  const ratingDisplay = hasVerifiedRating ? `${Number(verifiedRating).toFixed(1)} / 5.0` : '--';
+  const ratingSubText = hasVerifiedRating
+    ? `${verifiedReviewsCount} Verified ${verifiedReviewsCount === 1 ? 'Review' : 'Reviews'}`
+    : 'No reviews yet';
 
   const recentOrders = orders.slice(0, 5);
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['left', 'right']}>
       <StatusBar barStyle="dark-content" backgroundColor={COLORS.branchManager.bg} />
 
       <ScrollView
@@ -128,7 +218,7 @@ export const BranchDashboardScreen = ({ navigation }: any) => {
           <View style={styles.headerTop}>
             <View style={{ flex: 1 }}>
               <Text style={styles.restaurantName}>
-                {restaurantData?.name || 'Restaurant Workspace'}
+                {formatBrandName(restaurantData?.name, restaurantData?.slug)}
               </Text>
               <Text style={styles.branchName}>
                 {branchDetail?.name || `Branch #${branchId || 'HQ'}`}
@@ -152,7 +242,12 @@ export const BranchDashboardScreen = ({ navigation }: any) => {
           {/* Card 1: Pending Live Orders */}
           <Card
             style={styles.statCard}
-            onPress={() => navigation.navigate('OrderManagement')}
+            onPress={() =>
+              navigation.navigate('OrderManagement', {
+                targetTab: bestNonEmptyTab,
+                navNonce: Date.now(),
+              })
+            }
             activeOpacity={0.8}
           >
             <View style={[styles.iconBox, { backgroundColor: COLORS.primaryTint }]}>
@@ -171,15 +266,20 @@ export const BranchDashboardScreen = ({ navigation }: any) => {
             <Text style={styles.statValue}>Rs. {Math.round(revenueTotal).toLocaleString()}</Text>
             <Text style={styles.statLabel}>Revenue</Text>
 
-            {/* Timeframe selector */}
+            {/* Timeframe selector (2x2 crisp hit-target grid) */}
             <View style={styles.timeframeRow}>
               {(['today', 'week', 'month', 'all'] as Timeframe[]).map((tf) => (
                 <TouchableOpacity
                   key={tf}
                   style={[styles.tfChip, timeframe === tf && styles.tfChipActive]}
                   onPress={() => setTimeframe(tf)}
+                  hitSlop={{ top: 4, bottom: 4, left: 2, right: 2 }}
+                  activeOpacity={0.75}
                 >
-                  <Text style={[styles.tfText, timeframe === tf && styles.tfTextActive]}>
+                  <Text
+                    style={[styles.tfText, timeframe === tf && styles.tfTextActive]}
+                    numberOfLines={1}
+                  >
                     {tf.charAt(0).toUpperCase() + tf.slice(1)}
                   </Text>
                 </TouchableOpacity>
@@ -194,7 +294,9 @@ export const BranchDashboardScreen = ({ navigation }: any) => {
             </View>
             <Text style={styles.statValue}>{avgDeliveryTime}</Text>
             <Text style={styles.statLabel}>Avg Delivery Time</Text>
-            <Text style={styles.statSubText}>Target SLA Window</Text>
+            <Text style={[styles.statSubText, !hasAvgDelivery && styles.statSubTextMuted]}>
+              {avgDeliverySubText}
+            </Text>
           </Card>
 
           {/* Card 4: Overall Rating */}
@@ -204,14 +306,24 @@ export const BranchDashboardScreen = ({ navigation }: any) => {
             </View>
             <Text style={styles.statValue}>{ratingDisplay}</Text>
             <Text style={styles.statLabel}>Store Rating</Text>
-            <Text style={styles.statSubText}>Verified Customers</Text>
+            <Text style={[styles.statSubText, !hasVerifiedRating && styles.statSubTextMuted]}>
+              {ratingSubText}
+            </Text>
           </Card>
         </View>
 
         {/* Recent Orders Section */}
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Recent Incoming Orders</Text>
-          <TouchableOpacity onPress={() => navigation.navigate('OrderManagement')} activeOpacity={0.7}>
+          <TouchableOpacity
+            onPress={() =>
+              navigation.navigate('OrderManagement', {
+                targetTab: bestNonEmptyTab,
+                navNonce: Date.now(),
+              })
+            }
+            activeOpacity={0.7}
+          >
             <Text style={styles.seeAllText}>View All ({orders.length}) →</Text>
           </TouchableOpacity>
         </View>
@@ -232,13 +344,26 @@ export const BranchDashboardScreen = ({ navigation }: any) => {
             themeMode="branch"
           />
         ) : (
-          recentOrders.map((ord: AdminOrder) => (
-            <Card
-              key={ord.id}
-              style={styles.recentOrderCard}
-              onPress={() => navigation.navigate('OrderManagement')}
-              activeOpacity={0.8}
-            >
+          recentOrders.map((ord: AdminOrder) => {
+            const targetTab =
+              ord.status === 'delivered'
+                ? 'delivered'
+                : ord.status === 'cancelled'
+                ? 'cancelled'
+                : 'active';
+            return (
+              <Card
+                key={ord.id}
+                style={styles.recentOrderCard}
+                onPress={() =>
+                  navigation.navigate('OrderManagement', {
+                    targetTab,
+                    highlightOrderId: ord.id,
+                    navNonce: Date.now(),
+                  })
+                }
+                activeOpacity={0.8}
+              >
               <View style={styles.recentLeft}>
                 <View style={styles.recentIdRow}>
                   <Text style={styles.recentId}>
@@ -254,10 +379,11 @@ export const BranchDashboardScreen = ({ navigation }: any) => {
 
               <View style={styles.recentRight}>
                 <Text style={styles.recentTotal}>Rs. {parseFloat(ord.total).toLocaleString()}</Text>
-                <StatusBadge status={ord.status} size="sm" />
+                <StatusBadge status={ord.status} orderType={ord.order_type} size="sm" />
               </View>
             </Card>
-          ))
+            );
+          })
         )}
 
         {/* Customer Reviews & Feedback Section */}
@@ -391,24 +517,33 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     marginTop: 4,
   },
+  statSubTextMuted: {
+    color: COLORS.neutral500,
+  },
   timeframeRow: {
     flexDirection: 'row',
-    marginTop: SPACING.xs,
+    flexWrap: 'wrap',
+    marginTop: SPACING.sm,
     justifyContent: 'space-between',
+    gap: 6,
   },
   tfChip: {
-    paddingHorizontal: 4,
-    paddingVertical: 2,
-    borderRadius: RADIUS.xs,
+    width: '47%',
+    minHeight: 34,
+    paddingHorizontal: 6,
+    paddingVertical: 7,
+    borderRadius: RADIUS.sm,
     backgroundColor: COLORS.neutral100,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   tfChipActive: {
     backgroundColor: COLORS.branchManager.primary,
   },
   tfText: {
-    fontSize: 9,
+    fontSize: 11,
     color: COLORS.neutral600,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   tfTextActive: {
     color: '#FFFFFF',

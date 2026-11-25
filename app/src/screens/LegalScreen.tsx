@@ -161,10 +161,10 @@ export default function LegalScreen() {
             <Text style={styles.footerLogoText}>GetFood</Text>
           </View>
           <Text style={styles.footerCopyright}>
-            © 2026 GetFood (FoodSphere Multi-Tenant Platform). All rights reserved.
+            © 2026 GetFood Platform. All rights reserved.
           </Text>
           <Text style={styles.footerBrands}>
-            Active Brands: Tandoori Stop · Jushh PK · Get A Fomo · Blue
+            Active Launch Brands: Blue · Fomo · Jushh PK · Tandoori Stop
           </Text>
           <Text style={styles.footerLocation}>
             Lahore, Punjab, Pakistan
@@ -190,7 +190,7 @@ function PrivacyPolicyContent({ onEmailPress }: { onEmailPress: (email: string) 
           <Text style={styles.clauseTitle}>Overview & Platform Identity</Text>
         </View>
         <Text style={styles.paragraph}>
-          Welcome to <Text style={styles.boldText}>GetFood</Text> (operating on the <Text style={styles.boldText}>FoodSphere</Text> multi-tenant aggregator architecture). GetFood serves as a unified digital ecosystem providing culinary discovery, order aggregation, and delivery logistics for seven specialized restaurant brands: <Text style={styles.italicText}>Jushh PK, Tandoori Stop, GetAFomo, Seen Banao, Dine At Blue, SandMelts, and Birdman Foods</Text>.
+          Welcome to <Text style={styles.boldText}>GetFood</Text>. GetFood serves as a unified digital ecosystem providing culinary discovery, order aggregation, and delivery logistics for four active launch restaurant brands: <Text style={styles.italicText}>Blue, Fomo, Jushh PK, and Tandoori Stop</Text>.
         </Text>
         <Text style={styles.paragraph}>
           This Privacy Policy outlines how GetFood ("we", "us", or "our") collects, processes, protects, and discloses personal data when you interact with our mobile application and affiliated brand web portals.
@@ -279,7 +279,7 @@ function PrivacyPolicyContent({ onEmailPress }: { onEmailPress: (email: string) 
           <Text style={styles.clauseTitle}>Payment Security & COD Protocol</Text>
         </View>
         <Text style={styles.paragraph}>
-          <Text style={styles.boldText}>Cash on Delivery (COD)</Text> is our primary fulfillment method. For digital payments, all credit/debit card transactions are processed through tokenized, PCI-DSS Level 1 compliant payment gateways (Stripe & PayFast). GetFood servers never store raw credit card numbers or CVV codes.
+          <Text style={styles.boldText}>Cash on Delivery (COD)</Text> is currently the active fulfillment payment method. If optional digital payments are enabled in future releases, card transactions will be processed through tokenized, PCI-DSS Level 1 compliant payment gateways. GetFood servers never store credit card numbers or CVV codes.
         </Text>
       </View>
 
@@ -292,7 +292,7 @@ function PrivacyPolicyContent({ onEmailPress }: { onEmailPress: (email: string) 
           <Text style={styles.clauseTitle}>Data Retention & Account Deletion</Text>
         </View>
         <Text style={styles.paragraph}>
-          Customer profiles remain active until deletion is requested. Transaction audit logs are preserved for 3 years to comply with local commercial tax requirements.
+          Customer profiles remain active until deletion is requested. Anonymized transaction audit logs (with deleted user links removed) are preserved for up to 3 years strictly for commercial accounting compliance.
         </Text>
         <View style={styles.calloutBox}>
           <View style={styles.calloutHeader}>
@@ -300,7 +300,7 @@ function PrivacyPolicyContent({ onEmailPress }: { onEmailPress: (email: string) 
             <Text style={styles.calloutTitle}>Account Deletion Protocol</Text>
           </View>
           <Text style={styles.calloutText}>
-            You have the right to request permanent deletion of your account and personal records. Submit an email to <Text style={styles.linkText} onPress={() => onEmailPress('privacy@getfood.pk')}>privacy@getfood.pk</Text>. Deletion requests are completed within 7 business days.
+            Delete your account immediately in-app via Profile → Delete Account, visit <Text style={styles.linkText} onPress={() => Linking.openURL('https://admin.getfoodpk.com/delete-account').catch(() => {})}>admin.getfoodpk.com/delete-account</Text>, or email <Text style={styles.linkText} onPress={() => onEmailPress('support@getfoodpk.com')}>support@getfoodpk.com</Text> (completed within 7 business days).
           </Text>
         </View>
       </View>
@@ -308,17 +308,11 @@ function PrivacyPolicyContent({ onEmailPress }: { onEmailPress: (email: string) 
       {/* Contact Card */}
       <View style={styles.contactCard}>
         <Text style={styles.contactCardTitle}>Legal & Privacy Operations Desk</Text>
-        <Text style={styles.contactCardSubtitle}>FoodSphere Aggregator Services, Lahore, Pakistan</Text>
-        <View style={styles.contactItem}>
-          <Ionicons name="mail-outline" size={16} color={COLORS.primary} />
-          <Text style={styles.contactLink} onPress={() => onEmailPress('privacy@getfood.pk')}>
-            privacy@getfood.pk
-          </Text>
-        </View>
+        <Text style={styles.contactCardSubtitle}>GetFood Platform Services, Lahore, Pakistan</Text>
         <View style={styles.contactItem}>
           <Ionicons name="help-buoy-outline" size={16} color={COLORS.primary} />
-          <Text style={styles.contactLink} onPress={() => onEmailPress('support@getfood.pk')}>
-            support@getfood.pk
+          <Text style={styles.contactLink} onPress={() => onEmailPress('support@getfoodpk.com')}>
+            support@getfoodpk.com
           </Text>
         </View>
       </View>
@@ -341,7 +335,7 @@ function TermsOfServiceContent({ onEmailPress }: { onEmailPress: (email: string)
           <Text style={styles.clauseTitle}>Acceptance of Terms</Text>
         </View>
         <Text style={styles.paragraph}>
-          These Terms of Service ("Terms") constitute a legally binding agreement between you ("User", "you", or "your") and <Text style={styles.boldText}>GetFood Platform</Text> (operating on the <Text style={styles.boldText}>FoodSphere</Text> multi-tenant architecture).
+          These Terms of Service ("Terms") constitute a legally binding agreement between you ("User", "you", or "your") and <Text style={styles.boldText}>GetFood Platform</Text>.
         </Text>
         <Text style={styles.paragraph}>
           By installing, registering, accessing, or placing orders via the GetFood mobile application or affiliated brand portals, you agree to be bound by these Terms and our Privacy Policy.
@@ -357,16 +351,13 @@ function TermsOfServiceContent({ onEmailPress }: { onEmailPress: (email: string)
           <Text style={styles.clauseTitle}>Multi-Tenant Brand Aggregation</Text>
         </View>
         <Text style={styles.paragraph}>
-          GetFood functions as a multi-brand food delivery aggregator connecting customers with 7 distinct culinary brands:
+          GetFood functions as a multi-brand food delivery aggregator connecting customers with 4 active culinary brands:
         </Text>
         <View style={styles.bulletList}>
-          <BulletItem bold="Tandoori Stop:" text=" Desi tandoori BBQ, artisanal naan & handi specialties." />
-          <BulletItem bold="Jushh PK:" text=" Gourmet smashed burgers, fried chicken & shakes." />
-          <BulletItem bold="GetAFomo:" text=" Café beverages, specialty desserts & continental brunch." />
-          <BulletItem bold="Seen Banao:" text=" Traditional BBQ & authentic karahi specialties." />
-          <BulletItem bold="Dine At Blue:" text=" Premium seafood specialty dishes." />
-          <BulletItem bold="SandMelts:" text=" Melts, grilled sandwiches & artisan beverages." />
-          <BulletItem bold="Birdman Foods:" text=" Crispy fried & flame-grilled chicken." />
+          <BulletItem bold="Blue:" text=" Fresh seafood grill, lobster, crab & signature platters." />
+          <BulletItem bold="Fomo:" text=" Specialty coffee, café items & gourmet breakfast." />
+          <BulletItem bold="Jushh PK:" text=" Authentic Turkish wraps, doner, shawarma & desserts." />
+          <BulletItem bold="Tandoori Stop:" text=" Desi tandoori BBQ, slow-roasted sajji, handi & specialty naan." />
         </View>
       </View>
 
@@ -455,18 +446,12 @@ function TermsOfServiceContent({ onEmailPress }: { onEmailPress: (email: string)
 
       {/* Contact Card */}
       <View style={styles.contactCard}>
-        <Text style={styles.contactCardTitle}>GetFood Legal Operations Department</Text>
-        <Text style={styles.contactCardSubtitle}>FoodSphere Platform Legal Team, Lahore, Pakistan</Text>
-        <View style={styles.contactItem}>
-          <Ionicons name="shield-outline" size={16} color={COLORS.primary} />
-          <Text style={styles.contactLink} onPress={() => onEmailPress('legal@getfood.pk')}>
-            legal@getfood.pk
-          </Text>
-        </View>
+        <Text style={styles.contactCardTitle}>GetFood Legal &amp; Support Operations</Text>
+        <Text style={styles.contactCardSubtitle}>GetFood Platform Team, Lahore, Pakistan</Text>
         <View style={styles.contactItem}>
           <Ionicons name="help-buoy-outline" size={16} color={COLORS.primary} />
-          <Text style={styles.contactLink} onPress={() => onEmailPress('support@getfood.pk')}>
-            support@getfood.pk
+          <Text style={styles.contactLink} onPress={() => onEmailPress('support@getfoodpk.com')}>
+            support@getfoodpk.com
           </Text>
         </View>
       </View>

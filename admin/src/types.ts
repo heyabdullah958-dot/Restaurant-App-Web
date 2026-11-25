@@ -47,6 +47,8 @@ export interface Branch {
   is_active: boolean;
   is_dine_in_enabled?: boolean;
   restaurant?: number;
+  restaurant_id?: number;
+  restaurant_name?: string;
 }
 
 export interface Restaurant {
@@ -111,12 +113,14 @@ export interface Order {
   restaurant_name: string;
   branch_name?: string;
   branch_id?: number;
+  branch_address?: string;
+  branch_phone?: string;
   rider?: Rider | null;
   rider_id?: number | null;
   user_or_guest: string;
   guest_name?: string;
   guest_phone?: string;
-  order_type?: 'DELIVERY' | 'TAKEAWAY' | 'DINE_IN';
+  order_type?: 'DELIVERY' | 'TAKEAWAY' | 'PICKUP' | 'DINE_IN';
   table_number?: string;
   status: OrderStatus;
   payment_method: PaymentMethod;
@@ -126,8 +130,12 @@ export interface Order {
   delivery_lat?: number | null;
   delivery_lng?: number | null;
   subtotal: number;
+  items_subtotal?: number;
   delivery_fee: number;
   discount: number;
+  flash_discount?: number;
+  loyalty_discount?: number;
+  coupon_discount?: number;
   total: number;
   special_instructions?: string;
   special_notes?: string;

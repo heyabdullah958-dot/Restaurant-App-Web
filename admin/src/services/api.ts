@@ -197,14 +197,15 @@ export interface ApiRestaurant {
   branches?: any[];
 }
 
-export const ACTIVE_LAUNCH_BRAND_SLUGS = ['tandooristoppk', 'jushhpk', 'getafomo'];
+export const ACTIVE_LAUNCH_BRAND_SLUGS = ['tandooristoppk', 'jushhpk', 'getafomo', 'dineatblue'];
 
-export const filterActiveLaunchBrands = <T extends { slug?: string; name?: string }>(list: T[]): T[] => {
+export const filterActiveLaunchBrands = <T extends { slug?: string; name?: string; is_active?: boolean }>(list: T[]): T[] => {
   if (!Array.isArray(list)) return [];
   return list.filter((r) => {
     const slug = (r.slug || '').toLowerCase();
     const name = (r.name || '').toLowerCase();
     return (
+      r.is_active === true ||
       ACTIVE_LAUNCH_BRAND_SLUGS.includes(slug) ||
       name.includes('jush') ||
       name.includes('tandoori') ||
@@ -227,20 +228,30 @@ export const fetchRestaurantMenu = (slug: string) =>
 
 export interface ApiOrder {
   id: number;
+  display_order_id?: string | null;
   restaurant: number;
   restaurant_name?: string;
   branch_id?: number | null;
   branch_name?: string | null;
+  branch_address?: string | null;
+  branch_phone?: string | null;
   rider?: any;
   rider_id?: number | null;
+  order_type?: 'DELIVERY' | 'TAKEAWAY' | 'PICKUP' | 'DINE_IN';
+  table_number?: string | null;
   status: string;
+  status_label?: string;
   payment_method: string;
   cod_settled?: boolean;
   cod_settled_at?: string | null;
   total: string | number;
   subtotal: string | number;
+  items_subtotal?: string | number;
   delivery_fee: string | number;
   discount?: string | number;
+  flash_discount?: string | number;
+  loyalty_discount?: string | number;
+  coupon_discount?: string | number;
   guest_name: string;
   guest_phone: string;
   delivery_address: string;
@@ -385,8 +396,21 @@ export interface SendNotificationPayload {
   target: 'all' | number;
 }
 
+export interface SendNotificationResponse {
+  success: boolean;
+  delivery_mode?: 'fcm_and_in_app' | 'in_app_feed' | string;
+  recipient_count?: number;
+  target_label?: string;
+  fcm_configured?: boolean;
+  message?: string;
+  warning?: string;
+  topic?: string;
+  title?: string;
+  message_id?: string | null;
+}
+
 export const sendPushNotification = (payload: SendNotificationPayload) =>
-  apiFetch<any>('/api/admin/notifications/send/', {
+  apiFetch<SendNotificationResponse>('/api/admin/notifications/send/', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
@@ -461,12 +485,14 @@ export const changeManagerPassword = (managerId: number, password: string) =>
     body: JSON.stringify({ password }),
   });
 
-export const fetchBranches = (restaurantId?: number): Promise<any[]> =>
-  apiFetch<any[]>(
-    restaurantId 
-      ? `/api/admin/branches/?restaurant_id=${restaurantId}` 
+export const fetchBranches = async (restaurantId?: number): Promise<any[]> => {
+  const data = await apiFetch<any>(
+    restaurantId
+      ? `/api/admin/branches/?restaurant_id=${restaurantId}`
       : '/api/admin/branches/'
   );
+  return Array.isArray(data) ? data : (data?.results || []);
+};
 
 export const fetchRestaurantsList = async (): Promise<any[]> => {
   const data = await apiFetch<any>('/api/restaurants/');

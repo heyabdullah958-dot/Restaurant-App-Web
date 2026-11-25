@@ -3,7 +3,7 @@ from restaurants.models import Restaurant, Branch, MenuCategory, MenuItem, Branc
 import datetime
 
 class Command(BaseCommand):
-    help = 'Ensures strictly 4 brands (Jushh PK, Get A Fomo, Tandoori Stop, Blue) are active with valid covers, logos, branches, and full menus. Keeps other 3 brands hidden.'
+    help = 'Ensures strictly 4 brands (Jushh PK, Fomo, Tandoori Stop, Blue) are active with valid covers, logos, branches, and full menus. Keeps other 3 brands hidden.'
 
     def handle(self, *args, **options):
         self.stdout.write("Synchronizing strictly 4 active brands...")
@@ -43,10 +43,10 @@ class Command(BaseCommand):
             branch.phone = "0321-8484111"
             branch.save()
 
-        # GET A FOMO
+        # FOMO (getafomo)
         fomo = Restaurant.objects.filter(slug='getafomo').first()
         if fomo:
-            fomo.name = 'Get A Fomo'
+            fomo.name = 'Fomo'
             fomo.is_active = True
             fomo.is_force_closed = False
             fomo.opens_at = datetime.time(0, 0)
@@ -55,7 +55,7 @@ class Command(BaseCommand):
             fomo.banner_image = 'https://res.cloudinary.com/qodsfm34/image/upload/foodsphere/getafomo/cover.png'
             fomo.logo = 'https://res.cloudinary.com/qodsfm34/image/upload/foodsphere/getafomo/logo.png'
             fomo.save()
-            self.stdout.write(self.style.SUCCESS(f"Updated Get A Fomo (ID: {fomo.id}) to active with Cloudinary cover and logo."))
+            self.stdout.write(self.style.SUCCESS(f"Updated Fomo (ID: {fomo.id}) to active with Cloudinary cover and logo."))
 
             branch, _ = Branch.objects.get_or_create(
                 restaurant=fomo,

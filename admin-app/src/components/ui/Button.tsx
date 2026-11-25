@@ -26,6 +26,7 @@ export interface ButtonProps {
   onPress: () => void;
   variant?: ButtonVariant;
   size?: ButtonSize;
+  themeMode?: 'branch' | 'super';
   icon?: React.ReactNode;
   iconRight?: React.ReactNode;
   isLoading?: boolean;
@@ -40,6 +41,7 @@ export const Button: React.FC<ButtonProps> = ({
   onPress,
   variant = 'primary',
   size = 'md',
+  themeMode = 'branch',
   icon,
   iconRight,
   isLoading = false,
@@ -48,6 +50,7 @@ export const Button: React.FC<ButtonProps> = ({
   textStyle,
   fullWidth = false,
 }) => {
+  const isSuper = themeMode === 'super';
   const getContainerStyle = (): ViewStyle => {
     let base: ViewStyle = {
       flexDirection: 'row',
@@ -71,7 +74,7 @@ export const Button: React.FC<ButtonProps> = ({
       case 'secondary':
         base = {
           ...base,
-          backgroundColor: COLORS.branchManager.secondary,
+          backgroundColor: isSuper ? COLORS.superAdmin.accent : COLORS.branchManager.secondary,
         };
         break;
       case 'success':
@@ -91,7 +94,7 @@ export const Button: React.FC<ButtonProps> = ({
           ...base,
           backgroundColor: 'transparent',
           borderWidth: 1.5,
-          borderColor: COLORS.neutral300,
+          borderColor: isSuper ? COLORS.superAdmin.border : COLORS.neutral300,
         };
         break;
       case 'ghost':
@@ -104,8 +107,8 @@ export const Button: React.FC<ButtonProps> = ({
       default:
         base = {
           ...base,
-          backgroundColor: COLORS.branchManager.primary,
-          ...SHADOWS.coloredBranch,
+          backgroundColor: isSuper ? COLORS.superAdmin.primary : COLORS.branchManager.primary,
+          ...(isSuper ? SHADOWS.coloredSuper : SHADOWS.coloredBranch),
         };
         break;
     }
@@ -132,10 +135,10 @@ export const Button: React.FC<ButtonProps> = ({
 
     switch (variant) {
       case 'outline':
-        base = { ...base, color: COLORS.neutral700 };
+        base = { ...base, color: isSuper ? COLORS.superAdmin.textSecondary : COLORS.neutral700 };
         break;
       case 'ghost':
-        base = { ...base, color: COLORS.neutral600 };
+        base = { ...base, color: isSuper ? COLORS.superAdmin.muted : COLORS.neutral600 };
         break;
       case 'primary':
       case 'secondary':
@@ -150,7 +153,11 @@ export const Button: React.FC<ButtonProps> = ({
   };
 
   const loadingIndicatorColor =
-    variant === 'outline' || variant === 'ghost' ? COLORS.neutral700 : '#FFFFFF';
+    variant === 'outline' || variant === 'ghost'
+      ? isSuper
+        ? COLORS.superAdmin.textSecondary
+        : COLORS.neutral700
+      : '#FFFFFF';
 
   return (
     <TouchableOpacity
@@ -164,7 +171,7 @@ export const Button: React.FC<ButtonProps> = ({
       ) : (
         <>
           {icon ? <View style={styles.iconLeft}>{icon}</View> : null}
-          <Text style={[getTextStyle(), textStyle]}>{title}</Text>
+          <Text numberOfLines={1} style={[getTextStyle(), { textAlign: 'center', flexShrink: 1 }, textStyle]}>{title}</Text>
           {iconRight ? <View style={styles.iconRight}>{iconRight}</View> : null}
         </>
       )}

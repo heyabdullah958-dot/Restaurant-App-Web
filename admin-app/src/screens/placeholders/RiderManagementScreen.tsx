@@ -1,9 +1,8 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
   StyleSheet,
-  SafeAreaView,
   StatusBar,
   FlatList,
   TouchableOpacity,
@@ -15,7 +14,9 @@ import {
   Linking,
   Platform,
   ScrollView,
+  KeyboardAvoidingView,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { COLORS, SPACING, RADIUS, SHADOWS } from '../../theme';
 import { useAppDispatch, useAppSelector } from '../../store';
@@ -27,13 +28,30 @@ import {
   setSearchQuery,
   setStatusFilter,
 } from '../../store/riderSlice';
-import { BranchRider, fetchRestaurants } from '../../services/api';
+import { BranchRider, fetchRestaurants, fetchBranches } from '../../services/api';
 import { StatusBadge, LoadingState, ErrorState, EmptyState } from '../../components/ui';
+
+const formatBrandName = (name?: string, slug?: string): string => {
+  if (slug === 'dineatblue' || /dine\s*at\s*blue/i.test(name || '')) return 'Blue';
+  return name || 'Brand';
+};
+
+const matchesRiderBrand = (r: BranchRider, brandKey: string, restName?: string): boolean => {
+  if (brandKey === 'ALL') return true;
+  if (String(r.restaurant_id) === String(brandKey)) return true;
+  if (restName && r.restaurant_name) {
+    return (
+      formatBrandName(r.restaurant_name, r.restaurant_slug).toLowerCase() ===
+      formatBrandName(restName).toLowerCase()
+    );
+  }
+  return false;
+};
 
 export const RiderManagementScreen = () => {
   const dispatch = useAppDispatch();
-  const { role, branchId, restaurantId } = useAppSelector((state) => state.auth);
-  const { riders, isLoading, isRefreshing, searchQuery, statusFilter, error } = useAppSelector(
+  const { user, role, branchId, restaurantId } = useAppSelector((state) => state.auth);
+  const { riders, isLoading, searchQuery, statusFilter, error } = useAppSelector(
     (state) => state.riders
   );
 
@@ -47,20 +65,31 @@ export const RiderManagementScreen = () => {
   const themeAccent = isSuper ? COLORS.superAdmin.accent : COLORS.branchManager.primary;
   const themeBorder = isSuper ? COLORS.superAdmin.border : COLORS.branchManager.border;
 
-  // Super Admin Brand Filter
+  // Super Admin Brand Filter & Brand-Manager Branches
   const [brandFilter, setBrandFilter] = useState<string>('ALL');
   const [restaurantsList, setRestaurantsList] = useState<any[]>([]);
+  const [managerBranches, setManagerBranches] = useState<any[]>([]);
+  const [manualRefreshing, setManualRefreshing] = useState(false);
 
   useEffect(() => {
     if (isSuper) {
       fetchRestaurants()
         .then((res: any) => {
           const list = Array.isArray(res) ? res : (res?.results || []);
-          setRestaurantsList(list);
+          setRestaurantsList(
+            list.map((r: any) => ({ ...r, name: formatBrandName(r.name, r.slug) }))
+          );
         })
         .catch(() => {});
+    } else if (!branchId && restaurantId) {
+      fetchBranches(restaurantId)
+        .then((res: any) => {
+          const list = Array.isArray(res) ? res : (res?.data || res?.results || []);
+          setManagerBranches(list);
+        })
+        .catch(() => setManagerBranches([]));
     }
-  }, [isSuper]);
+  }, [isSuper, branchId, restaurantId]);
 
   // Add / Edit Modal State
   const [modalVisible, setModalVisible] = useState(false);
@@ -74,22 +103,36 @@ export const RiderManagementScreen = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const activeBranchId = branchId || undefined;
+  const scopeParams = useMemo(
+    () => ({
+      branch_id: activeBranchId,
+      restaurant_id: !isSuper && !activeBranchId ? (restaurantId ?? undefined) : undefined,
+    }),
+    [activeBranchId, isSuper, restaurantId]
+  );
 
-  // Real-time synchronization when Riders screen gains focus & continuous live interval
+  // Real-time synchronization when Riders screen gains focus & silent 6s live interval
   useFocusEffect(
     useCallback(() => {
-      dispatch(fetchRidersThunk({ branch_id: activeBranchId }));
+      dispatch(fetchRidersThunk(scopeParams));
 
       const interval = setInterval(() => {
-        dispatch(fetchRidersThunk({ branch_id: activeBranchId, isRefresh: false }));
+        dispatch(fetchRidersThunk({ ...scopeParams, isRefresh: true, isSilent: true }));
       }, 6000);
 
       return () => clearInterval(interval);
-    }, [dispatch, activeBranchId])
+    }, [dispatch, scopeParams])
   );
 
-  const handleRefresh = () => {
-    dispatch(fetchRidersThunk({ branch_id: activeBranchId, isRefresh: true }));
+  const handleRefresh = async () => {
+    setManualRefreshing(true);
+    try {
+      await dispatch(fetchRidersThunk({ ...scopeParams, isRefresh: true })).unwrap();
+    } catch {
+      // handled in slice
+    } finally {
+      setManualRefreshing(false);
+    }
   };
 
   const handleCallRider = async (phoneNumber: string) => {
@@ -118,11 +161,19 @@ export const RiderManagementScreen = () => {
     setPhone('');
     setVehicleType('BIKE');
     setStatus('AVAILABLE');
-    const firstRest = restaurantsList[0];
-    const initialBrandId = firstRest ? firstRest.id : null;
-    const initialBranchId = firstRest?.branches?.[0]?.id || null;
-    setModalBrandId(initialBrandId);
-    setModalBranchId(initialBranchId);
+    if (isSuper) {
+      const preferredBrand =
+        brandFilter !== 'ALL'
+          ? restaurantsList.find((r) => String(r.id) === String(brandFilter))
+          : restaurantsList[0];
+      const initialBrandId = preferredBrand ? preferredBrand.id : null;
+      const initialBranchId = preferredBrand?.branches?.[0]?.id || null;
+      setModalBrandId(initialBrandId);
+      setModalBranchId(initialBranchId);
+    } else {
+      setModalBrandId(restaurantId ?? null);
+      setModalBranchId(branchId || managerBranches[0]?.id || null);
+    }
     setModalVisible(true);
   };
 
@@ -138,12 +189,22 @@ export const RiderManagementScreen = () => {
   };
 
   const handleSaveRider = async () => {
-    if (!name.trim() || !phone.trim()) {
-      Alert.alert('Validation Error', 'Name and Phone number are required.');
+    if (name.trim().length < 2) {
+      Alert.alert('Validation Error', 'Rider full name must be at least 2 characters.');
+      return;
+    }
+    const cleanedPhone = phone.replace(/[\s\-()]/g, '');
+    if (!/^(\+92|92|0)3\d{9}$/.test(cleanedPhone)) {
+      Alert.alert(
+        'Invalid Phone Number',
+        'Please enter a valid 11-digit Pakistani mobile number (e.g. 03001234567 or +923001234567).'
+      );
       return;
     }
 
-    const targetBranch = isSuper ? (modalBranchId || branchId) : (branchId || 1);
+    const targetBranch = isSuper
+      ? modalBranchId || branchId
+      : branchId || modalBranchId || managerBranches[0]?.id || null;
     if (!targetBranch) {
       Alert.alert('Branch Required', 'Please select a branch to assign this rider.');
       return;
@@ -160,7 +221,7 @@ export const RiderManagementScreen = () => {
               phone: phone.trim(),
               vehicle_type: vehicleType,
               status,
-              ...(isSuper && modalBranchId ? { branch: modalBranchId } : {}),
+              ...((isSuper || !branchId) && modalBranchId ? { branch: modalBranchId } : {}),
             },
           })
         ).unwrap();
@@ -176,7 +237,7 @@ export const RiderManagementScreen = () => {
         await dispatch(createRiderThunk(payload)).unwrap();
       }
       setModalVisible(false);
-      handleRefresh();
+      await dispatch(fetchRidersThunk({ ...scopeParams, isRefresh: true, isSilent: true }));
     } catch (err: any) {
       Alert.alert('Error', typeof err === 'string' ? err : 'Failed to save rider');
     } finally {
@@ -201,20 +262,73 @@ export const RiderManagementScreen = () => {
     ]);
   };
 
+  const brandCounts = useMemo(() => {
+    const map: Record<string, number> = {};
+    restaurantsList.forEach((rest) => {
+      map[String(rest.id)] = riders.filter((r) => matchesRiderBrand(r, String(rest.id), rest.name)).length;
+    });
+    return map;
+  }, [riders, restaurantsList]);
+
+  const activeBrandObj = useMemo(
+    () => restaurantsList.find((r) => String(r.id) === String(brandFilter)),
+    [restaurantsList, brandFilter]
+  );
+
+  const brandScopedRiders = useMemo(() => {
+    if (!isSuper || brandFilter === 'ALL') return riders;
+    return riders.filter((r) => matchesRiderBrand(r, brandFilter, activeBrandObj?.name));
+  }, [riders, isSuper, brandFilter, activeBrandObj]);
+
+  const statusCounts = useMemo(
+    () => ({
+      ALL: brandScopedRiders.length,
+      AVAILABLE: brandScopedRiders.filter((r) => r.status === 'AVAILABLE').length,
+      ON_DELIVERY: brandScopedRiders.filter((r) => r.status === 'ON_DELIVERY').length,
+      OFFLINE: brandScopedRiders.filter((r) => r.status === 'OFFLINE').length,
+    }),
+    [brandScopedRiders]
+  );
+
   // Filter riders by search, status, and brand filter
-  const filteredRiders = riders.filter((r) => {
+  const filteredRiders = brandScopedRiders.filter((r) => {
+    const q = searchQuery.toLowerCase();
     const matchesSearch =
-      r.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      r.phone.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (r.branch_name && r.branch_name.toLowerCase().includes(searchQuery.toLowerCase())) ||
-      (r.restaurant_name && r.restaurant_name.toLowerCase().includes(searchQuery.toLowerCase()));
+      !q ||
+      r.name.toLowerCase().includes(q) ||
+      r.phone.toLowerCase().includes(q) ||
+      (r.branch_name && r.branch_name.toLowerCase().includes(q)) ||
+      (r.restaurant_name && r.restaurant_name.toLowerCase().includes(q));
     const matchesStatus = statusFilter === 'ALL' || r.status === statusFilter;
-    const matchesBrand =
-      brandFilter === 'ALL' ||
-      String(r.restaurant_id) === String(brandFilter) ||
-      (r.restaurant_name && r.restaurant_name.toLowerCase() === brandFilter.toLowerCase());
-    return matchesSearch && matchesStatus && matchesBrand;
+    return matchesSearch && matchesStatus;
   });
+
+  const activeBrandLabel = isSuper
+    ? brandFilter === 'ALL'
+      ? 'all brands'
+      : activeBrandObj?.name || 'selected brand'
+    : user?.restaurantName
+    ? formatBrandName(user.restaurantName)
+    : branchId
+    ? 'your branch'
+    : 'your brand';
+
+  const scopePhrase = isSuper
+    ? brandFilter === 'ALL'
+      ? 'across all brands (HQ)'
+      : `for ${activeBrandLabel} (HQ)`
+    : branchId
+    ? 'for your branch'
+    : `for ${activeBrandLabel}`;
+
+  const statusReadable =
+    statusFilter === 'ON_DELIVERY'
+      ? 'On Delivery'
+      : statusFilter === 'AVAILABLE'
+      ? 'Available'
+      : statusFilter === 'OFFLINE'
+      ? 'Offline'
+      : 'All';
 
   const getStatusBadgeInfo = (st: string) => {
     switch (st) {
@@ -248,7 +362,9 @@ export const RiderManagementScreen = () => {
             {item.restaurant_name || item.branch_name ? (
               <View style={styles.brandTagContainer}>
                 {item.restaurant_name ? (
-                  <Text style={styles.brandTagText}>🏪 {item.restaurant_name}</Text>
+                  <Text style={styles.brandTagText}>
+                    🏪 {formatBrandName(item.restaurant_name, item.restaurant_slug)}
+                  </Text>
                 ) : null}
                 {item.branch_name ? (
                   <Text style={styles.branchTagText}>📍 {item.branch_name}</Text>
@@ -302,7 +418,7 @@ export const RiderManagementScreen = () => {
   };
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: themeBg }]}>
+    <SafeAreaView style={[styles.container, { backgroundColor: themeBg }]} edges={['left', 'right']}>
       <StatusBar barStyle={isSuper ? 'light-content' : 'dark-content'} backgroundColor={themeBg} />
 
       {/* Search & Add Header */}
@@ -342,7 +458,10 @@ export const RiderManagementScreen = () => {
                 styles.brandChip,
                 brandFilter === 'ALL' && { backgroundColor: themeAccent, borderColor: themeAccent },
               ]}
-              onPress={() => setBrandFilter('ALL')}
+              onPress={() => {
+                setBrandFilter('ALL');
+                dispatch(setStatusFilter('ALL'));
+              }}
               activeOpacity={0.7}
             >
               <Text
@@ -357,6 +476,7 @@ export const RiderManagementScreen = () => {
             </TouchableOpacity>
             {restaurantsList.map((rest) => {
               const isSelected = String(brandFilter) === String(rest.id);
+              const count = brandCounts[String(rest.id)] ?? 0;
               return (
                 <TouchableOpacity
                   key={rest.id}
@@ -364,7 +484,10 @@ export const RiderManagementScreen = () => {
                     styles.brandChip,
                     isSelected && { backgroundColor: themeAccent, borderColor: themeAccent },
                   ]}
-                  onPress={() => setBrandFilter(String(rest.id))}
+                  onPress={() => {
+                    setBrandFilter(String(rest.id));
+                    dispatch(setStatusFilter('ALL'));
+                  }}
                   activeOpacity={0.7}
                 >
                   <Text
@@ -374,7 +497,7 @@ export const RiderManagementScreen = () => {
                       { color: isSelected ? '#FFFFFF' : themeMuted },
                     ]}
                   >
-                    🏪 {rest.name}
+                    🏪 {rest.name} ({count})
                   </Text>
                 </TouchableOpacity>
               );
@@ -390,8 +513,17 @@ export const RiderManagementScreen = () => {
           { backgroundColor: isSuper ? '#0F172A' : '#F1F5F9', borderColor: themeBorder },
         ]}
       >
-        {['ALL', 'AVAILABLE', 'ON_DELIVERY', 'OFFLINE'].map((st) => {
+        {(['ALL', 'AVAILABLE', 'ON_DELIVERY', 'OFFLINE'] as const).map((st) => {
           const isActive = statusFilter === st;
+          const labelCount = statusCounts[st];
+          const labelBase =
+            st === 'ALL'
+              ? 'ALL'
+              : st === 'AVAILABLE'
+              ? 'AVAILABLE'
+              : st === 'ON_DELIVERY'
+              ? 'ON DELIVERY'
+              : 'OFFLINE';
           return (
             <TouchableOpacity
               key={st}
@@ -408,14 +540,10 @@ export const RiderManagementScreen = () => {
                   { color: isActive ? '#FFFFFF' : themeMuted, fontWeight: isActive ? '800' : '600' },
                 ]}
                 numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.75}
               >
-                {st === 'ALL'
-                  ? 'ALL'
-                  : st === 'AVAILABLE'
-                  ? 'AVAILABLE'
-                  : st === 'ON_DELIVERY'
-                  ? 'ON DELIVERY'
-                  : 'OFFLINE'}
+                {labelBase} ({labelCount})
               </Text>
             </TouchableOpacity>
           );
@@ -444,7 +572,7 @@ export const RiderManagementScreen = () => {
           contentContainerStyle={styles.listContent}
           refreshControl={
             <RefreshControl
-              refreshing={isRefreshing}
+              refreshing={manualRefreshing}
               onRefresh={handleRefresh}
               colors={[themeAccent]}
               tintColor={themeAccent}
@@ -453,11 +581,27 @@ export const RiderManagementScreen = () => {
           ListEmptyComponent={
             <EmptyState
               icon={searchQuery ? '🔍' : '🛵'}
-              title={searchQuery ? 'No Matching Riders' : 'No Riders Registered'}
+              title={
+                searchQuery
+                  ? 'No Matching Riders'
+                  : statusFilter !== 'ALL'
+                  ? `No ${statusReadable} Riders`
+                  : isSuper && brandFilter !== 'ALL'
+                  ? `No Riders for ${activeBrandLabel}`
+                  : isSuper
+                  ? 'No HQ Riders Registered'
+                  : 'No Branch Riders Registered'
+              }
               description={
                 searchQuery
-                  ? `No riders found matching "${searchQuery}".`
-                  : 'No delivery riders registered for this branch yet. Add your first rider to begin dispatching orders.'
+                  ? `No riders found matching "${searchQuery}" ${scopePhrase}.`
+                  : statusFilter !== 'ALL'
+                  ? `There are currently no ${statusReadable} riders ${scopePhrase}.`
+                  : isSuper && brandFilter !== 'ALL'
+                  ? `No delivery riders are assigned to ${activeBrandLabel} yet. Tap "+ Rider" to onboard fleet personnel.`
+                  : isSuper
+                  ? 'No delivery riders registered across HQ brands yet. Tap "+ Rider" to add one.'
+                  : `No delivery riders assigned ${scopePhrase} yet. Tap "+ Rider" to onboard personnel.`
               }
               themeMode={isSuper ? 'super' : 'branch'}
             />
@@ -466,9 +610,11 @@ export const RiderManagementScreen = () => {
       )}
 
       {/* Add / Edit Rider Modal */}
-      {/* Add / Edit Rider Modal */}
       <Modal visible={modalVisible} transparent animationType="slide" onRequestClose={() => setModalVisible(false)}>
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalOverlay}
+        >
           <TouchableOpacity
             style={StyleSheet.absoluteFill}
             activeOpacity={1}
@@ -504,11 +650,12 @@ export const RiderManagementScreen = () => {
                 placeholder="e.g. 03001234567"
                 placeholderTextColor={themeMuted}
                 keyboardType="phone-pad"
+                maxLength={13}
                 value={phone}
                 onChangeText={setPhone}
               />
 
-              {/* Super Admin Brand & Branch Picker */}
+              {/* Super Admin Brand & Branch Picker OR Brand-Level Manager Branch Picker */}
               {isSuper ? (
                 <>
                   <Text style={[styles.inputLabel, { color: themeMuted }]}>Assigned Restaurant Brand *</Text>
@@ -523,7 +670,7 @@ export const RiderManagementScreen = () => {
                         onPress={() => {
                           setModalBrandId(rest.id);
                           const firstBr = rest.branches?.[0];
-                          if (firstBr) setModalBranchId(firstBr.id);
+                          setModalBranchId(firstBr ? firstBr.id : null);
                         }}
                       >
                         <Text
@@ -566,6 +713,32 @@ export const RiderManagementScreen = () => {
                         </TouchableOpacity>
                       ));
                     })()}
+                  </ScrollView>
+                </>
+              ) : !branchId && managerBranches.length > 0 ? (
+                <>
+                  <Text style={[styles.inputLabel, { color: themeMuted }]}>Assigned Branch *</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.modalChipsScroll}>
+                    {managerBranches.map((br: any) => (
+                      <TouchableOpacity
+                        key={br.id}
+                        style={[
+                          styles.modalChip,
+                          { borderColor: themeBorder, backgroundColor: themeBg },
+                          modalBranchId === br.id && { backgroundColor: themeAccent, borderColor: themeAccent },
+                        ]}
+                        onPress={() => setModalBranchId(br.id)}
+                      >
+                        <Text
+                          style={[
+                            styles.modalChipText,
+                            { color: modalBranchId === br.id ? '#FFFFFF' : themeText },
+                          ]}
+                        >
+                          📍 {br.name}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
                   </ScrollView>
                 </>
               ) : null}
@@ -624,7 +797,7 @@ export const RiderManagementScreen = () => {
               </View>
             </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </SafeAreaView>
   );
@@ -684,8 +857,8 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.sm,
   },
   filterTabText: {
-    fontSize: 11,
-    letterSpacing: 0.3,
+    fontSize: 10,
+    letterSpacing: 0.2,
   },
   listContent: {
     padding: SPACING.sm,

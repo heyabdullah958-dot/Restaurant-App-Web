@@ -29,7 +29,12 @@ enableFreeze(true);
 setupInterceptors(store);
 
 // Suppress safe area deprecation banner from third-party navigation libraries
-LogBox.ignoreLogs(['SafeAreaView has been deprecated']);
+LogBox.ignoreLogs([
+  'SafeAreaView has been deprecated',
+  'VirtualizedLists should never be nested inside plain ScrollViews',
+  'Sending `onAnimatedValueUpdate` with no listeners registered',
+  'Non-serializable values were found in the navigation state',
+]);
 
 // Import Screens
 import SplashScreen from './src/screens/SplashScreen';
@@ -55,12 +60,24 @@ type RootStackParamList = {
   Onboarding: undefined;
   Auth: undefined;
   Main: undefined;
-  Restaurant: { slug: string; flashDealClaimed?: any };
+  Restaurant: { slug: string; branchId?: number; branchName?: string; initialRestaurant?: any; flashDealClaimed?: any };
   FlashDeals: undefined;
   Cart: undefined;
   Checkout: undefined;
-  OrderConfirmation: { orderId: number; loyaltyPointsEarned?: number };
-  Tracking: { orderId: number };
+  OrderConfirmation: {
+    orderId: number | string;
+    displayOrderId?: string;
+    loyaltyPointsEarned?: number;
+    branchName?: string;
+    branchAddress?: string;
+    orderType?: string;
+  };
+  Tracking: {
+    orderId?: number | string;
+    displayOrderId?: string;
+    trackingToken?: string;
+    openReviewModal?: boolean;
+  };
   Rewards: undefined;
   Legal: { uri: string; title?: string };
 };

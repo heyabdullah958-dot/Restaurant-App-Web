@@ -7,6 +7,7 @@ export interface InAppNotification {
   body: string;
   type: 'ORDER_STATUS' | 'PROMO' | 'SYSTEM';
   order_id?: number;
+  status_key?: string;
   restaurant_name?: string;
   createdAt: string;
   read: boolean;
@@ -14,6 +15,7 @@ export interface InAppNotification {
 
 const NOTIF_STORAGE_KEY = 'foodsphere_in_app_notifications';
 const STATUS_TRACKER_KEY = 'foodsphere_order_status_tracker';
+const SEEN_BROADCASTS_KEY = '@foodsphere_seen_broadcast_ids';
 
 type NotificationListener = (notifications: InAppNotification[]) => void;
 type ToastListener = (notif: InAppNotification) => void;
@@ -21,6 +23,7 @@ type ToastListener = (notif: InAppNotification) => void;
 let listeners: NotificationListener[] = [];
 let toastListeners: ToastListener[] = [];
 let cachedNotifications: InAppNotification[] = [];
+const inMemoryStatusTracker: Record<number, string> = {};
 
 export const subscribeNotifications = (listener: NotificationListener) => {
   listeners.push(listener);
@@ -76,23 +79,43 @@ export const addInAppNotification = async (notifData: {
   body: string;
   type?: 'ORDER_STATUS' | 'PROMO' | 'SYSTEM';
   order_id?: number;
+  status_key?: string;
   restaurant_name?: string;
 }) => {
   try {
+    const normalizedStatusKey = notifData.status_key
+      ? String(notifData.status_key).toLowerCase().trim()
+      : undefined;
+
+    if (notifData.order_id && normalizedStatusKey) {
+      inMemoryStatusTracker[Number(notifData.order_id)] = normalizedStatusKey;
+      try {
+        const rawMap = await AsyncStorage.getItem(STATUS_TRACKER_KEY);
+        const trackerMap = rawMap ? JSON.parse(rawMap) : {};
+        trackerMap[Number(notifData.order_id)] = normalizedStatusKey;
+        await AsyncStorage.setItem(STATUS_TRACKER_KEY, JSON.stringify(trackerMap));
+      } catch (e) {}
+    }
+
     const newNotif: InAppNotification = {
       id: `notif_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
       title: notifData.title,
       body: notifData.body,
       type: notifData.type || 'ORDER_STATUS',
       order_id: notifData.order_id,
+      status_key: normalizedStatusKey,
       restaurant_name: notifData.restaurant_name,
       createdAt: new Date().toISOString(),
       read: false,
     };
 
-    // Filter duplicates for exact same order status
+    // Filter duplicates for exact same order status across TrackingScreen and background poller
     const exists = cachedNotifications.some(
-      (n) => n.order_id === newNotif.order_id && n.title === newNotif.title
+      (n) =>
+        n.order_id != null &&
+        newNotif.order_id != null &&
+        Number(n.order_id) === Number(newNotif.order_id) &&
+        ((normalizedStatusKey && n.status_key === normalizedStatusKey) || n.title === newNotif.title)
     );
     if (exists) return;
 
@@ -136,10 +159,51 @@ export const clearAllNotifications = async () => {
 };
 
 /**
+ * Polls recent admin marketing broadcasts and surfaces unseen announcements
+ * as live in-app toast notifications & bell inbox items.
+ */
+export const checkBroadcastNotifications = async () => {
+  try {
+    const res = await api.get('/notifications/broadcasts/') as any;
+    const broadcasts = res?.results || res?.data?.results || [];
+    if (!Array.isArray(broadcasts) || broadcasts.length === 0) return;
+
+    let seenIds: string[] = [];
+    const rawSeen = await AsyncStorage.getItem(SEEN_BROADCASTS_KEY);
+    if (rawSeen) {
+      try {
+        seenIds = JSON.parse(rawSeen);
+      } catch (e) {}
+    }
+
+    let updated = false;
+    // Process oldest-to-newest so latest broadcast finishes on top
+    for (const item of [...broadcasts].reverse()) {
+      const bId = String(item.id || '');
+      if (!bId || seenIds.includes(bId)) continue;
+      if (item.title && item.body) {
+        await addInAppNotification({
+          title: item.title,
+          body: item.body,
+          type: 'PROMO',
+        });
+        seenIds.push(bId);
+        updated = true;
+      }
+    }
+
+    if (updated) {
+      await AsyncStorage.setItem(SEEN_BROADCASTS_KEY, JSON.stringify(seenIds.slice(-50)));
+    }
+  } catch (e) {}
+};
+
+/**
  * Universal Order Status Tracker Poller
  * Detects status changes and automatically dispatches in-app notifications
  */
 export const checkOrderStatusUpdates = async () => {
+  await checkBroadcastNotifications();
   try {
     let trackedStatusMap: Record<number, string> = {};
     const rawMap = await AsyncStorage.getItem(STATUS_TRACKER_KEY);
@@ -149,8 +213,8 @@ export const checkOrderStatusUpdates = async () => {
       } catch (e) {}
     }
 
-    const res = await api.get('/orders/') as any;
-    const ordersList = Array.isArray(res.data) ? res.data : res.data?.results || [];
+    const res = await api.get('/orders/my-orders/') as any;
+    const ordersList = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : (res?.results || res?.data?.results || []));
 
     let updated = false;
 
@@ -158,8 +222,11 @@ export const checkOrderStatusUpdates = async () => {
       const orderId = Number(order.id);
       const orderLabel = order.display_order_id || `#${orderId}`;
       const currentStatus = (order.status || '').toLowerCase();
-      const prevStatus = trackedStatusMap[orderId];
-      const brandName = order.restaurant_name || order.restaurant?.name || 'FoodSphere';
+      const prevStatus = inMemoryStatusTracker[orderId] || trackedStatusMap[orderId];
+      const brandName = order.restaurant_name || order.restaurant?.name || 'GetFood';
+      const orderType = (order.order_type || '').toUpperCase();
+      const isPickup = orderType === 'PICKUP' || orderType === 'TAKEAWAY';
+      const alreadyReviewed = Boolean(order.has_reviewed);
 
       if (prevStatus && prevStatus !== currentStatus) {
         if (currentStatus === 'preparing') {
@@ -168,22 +235,33 @@ export const checkOrderStatusUpdates = async () => {
             body: `Your order ${orderLabel} from ${brandName} is now being prepared in the kitchen.`,
             type: 'ORDER_STATUS',
             order_id: orderId,
+            status_key: currentStatus,
             restaurant_name: brandName,
           });
         } else if (currentStatus === 'out_for_delivery') {
           await addInAppNotification({
-            title: '🛵 Your Order is On Its Way!',
-            body: `Great news! Order ${orderLabel} from ${brandName} has been handed over to our rider. Tap to track!`,
+            title: isPickup ? '🛍️ Order Ready for Pickup!' : '🛵 Your Order is On Its Way!',
+            body: isPickup
+              ? `Order ${orderLabel} from ${brandName} is packed and waiting at the counter.`
+              : `Great news! Order ${orderLabel} from ${brandName} has been handed over to our rider. Tap to track!`,
             type: 'ORDER_STATUS',
             order_id: orderId,
+            status_key: currentStatus,
             restaurant_name: brandName,
           });
         } else if (currentStatus === 'delivered') {
           await addInAppNotification({
-            title: '🍕 Order Delivered — Bon Appétit!',
-            body: `Order ${orderLabel} from ${brandName} was delivered. Tap to rate your meal! ⭐`,
+            title: isPickup ? '🛍️ Order Picked Up!' : '🎉 Order Delivered!',
+            body: isPickup
+              ? (alreadyReviewed
+                  ? `Order ${orderLabel} from ${brandName} has been collected. Enjoy your meal!`
+                  : `Order ${orderLabel} from ${brandName} has been collected. Tap to rate your meal! ⭐`)
+              : (alreadyReviewed
+                  ? `Order ${orderLabel} from ${brandName} was delivered successfully. Enjoy your meal!`
+                  : `Order ${orderLabel} from ${brandName} was delivered. Tap to rate your meal! ⭐`),
             type: 'ORDER_STATUS',
             order_id: orderId,
+            status_key: currentStatus,
             restaurant_name: brandName,
           });
         } else if (currentStatus === 'cancelled') {
@@ -192,11 +270,13 @@ export const checkOrderStatusUpdates = async () => {
             body: `Order ${orderLabel} from ${brandName} was cancelled.`,
             type: 'ORDER_STATUS',
             order_id: orderId,
+            status_key: currentStatus,
             restaurant_name: brandName,
           });
         }
       }
 
+      inMemoryStatusTracker[orderId] = currentStatus;
       trackedStatusMap[orderId] = currentStatus;
       updated = true;
     }
@@ -212,8 +292,11 @@ export const checkOrderStatusUpdates = async () => {
         const orderId = Number(guestOrderId);
         const guestRes = await api.get(`/orders/${orderId}/`) as any;
         const gOrder = guestRes.data || guestRes;
+        const orderLabel = gOrder.display_order_id || `#${orderId}`;
         const currentStatus = (gOrder.status || '').toLowerCase();
-        const brandName = gOrder.restaurant_name || gOrder.restaurant?.name || 'FoodSphere';
+        const brandName = gOrder.restaurant_name || gOrder.restaurant?.name || 'GetFood';
+        const orderType = (gOrder.order_type || '').toUpperCase();
+        const isPickup = orderType === 'PICKUP' || orderType === 'TAKEAWAY';
 
         let trackedStatusMap: Record<number, string> = {};
         const rawMap = await AsyncStorage.getItem(STATUS_TRACKER_KEY);
@@ -227,16 +310,20 @@ export const checkOrderStatusUpdates = async () => {
         if (prevStatus && prevStatus !== currentStatus) {
           if (currentStatus === 'out_for_delivery') {
             await addInAppNotification({
-              title: '🛵 Your Order is On Its Way!',
-              body: `Great news! Order #${orderId} from ${brandName} is on its way.`,
+              title: isPickup ? '🛍️ Order Ready for Pickup!' : '🛵 Your Order is On Its Way!',
+              body: isPickup
+                ? `Order ${orderLabel} from ${brandName} is packed and waiting at the counter.`
+                : `Great news! Order ${orderLabel} from ${brandName} is on its way.`,
               type: 'ORDER_STATUS',
               order_id: orderId,
               restaurant_name: brandName,
             });
           } else if (currentStatus === 'delivered') {
             await addInAppNotification({
-              title: '🍕 Order Delivered — Bon Appétit!',
-              body: `Order #${orderId} from ${brandName} was delivered!`,
+              title: isPickup ? '🛍️ Order Picked Up!' : '🍕 Order Delivered — Bon Appétit!',
+              body: isPickup
+                ? `Order ${orderLabel} from ${brandName} has been collected. Enjoy your meal!`
+                : `Order ${orderLabel} from ${brandName} was delivered!`,
               type: 'ORDER_STATUS',
               order_id: orderId,
               restaurant_name: brandName,

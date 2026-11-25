@@ -18,12 +18,14 @@ import {
 import CustomAlertModal from '../components/CustomAlertModal';
 import { useDispatch, useSelector } from 'react-redux';
 import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { COLORS, FONTS, SPACING, SHADOWS } from '../theme';
 import { AppDispatch, RootState } from '../store';
-import { loginUser, registerUser, guestLogin, clearError, updateUserProfile } from '../store/userSlice';
+import { loginUser, googleLoginUser, registerUser, guestLogin, clearError } from '../store/userSlice';
 import { fetchMyOrders } from '../store/orderSlice';
 import { StatusBar } from 'expo-status-bar';
 import api, { getActiveBaseUrl } from '../services/api';
+import { configureGoogleSignIn, signInWithGoogleNative } from '../services/googleAuthService';
 import ServerConfigModal from '../components/ServerConfigModal';
 
 const { width } = Dimensions.get('window');
@@ -41,6 +43,14 @@ const getPasswordStrength = (pass: string): { level: number; label: string; colo
 export default function AuthScreen({ navigation, route }: { navigation: any; route?: any }) {
   const dispatch = useDispatch<AppDispatch>();
   const { loading, error, isAuthenticated, user } = useSelector((state: RootState) => state.user);
+  const { restaurants } = useSelector((state: RootState) => state.restaurant);
+
+  const activeBrandCount = React.useMemo(() => {
+    const active = (restaurants || []).filter(
+      (r: any) => r && r.is_active !== false && Array.isArray(r.branches) && r.branches.length > 0
+    );
+    return active.length > 0 ? active.length : 4;
+  }, [restaurants]);
 
   const [activeTab, setActiveTab] = useState<TabType>('login');
 
@@ -61,17 +71,15 @@ export default function AuthScreen({ navigation, route }: { navigation: any; rou
   const [resetEmail, setResetEmail] = useState('');
   const [resetLoading, setResetLoading] = useState(false);
 
-  // Phone OTP login and Google Selection states
-  const [loginMethod, setLoginMethod] = useState<'username' | 'phone'>('username');
-  const [otpSent, setOtpSent] = useState(false);
-  const [otpCode, setOtpCode] = useState('');
-  const [isSendingOtp, setIsSendingOtp] = useState(false);
-  const [googleModalVisible, setGoogleModalVisible] = useState(false);
-  const [customGoogleEmail, setCustomGoogleEmail] = useState('');
-  const [customGoogleName, setCustomGoogleName] = useState('');
+  // Native Google Sign-In state
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [showServerModal, setShowServerModal] = useState(false);
   const [activeServer, setActiveServer] = useState<string>(getActiveBaseUrl());
   const [logoTapCount, setLogoTapCount] = useState(0);
+
+  useEffect(() => {
+    configureGoogleSignIn();
+  }, []);
 
   const handleLogoPress = () => {
     if (__DEV__) {
@@ -98,74 +106,22 @@ export default function AuthScreen({ navigation, route }: { navigation: any; rou
 
   const hideAlert = () => setAlertConfig(prev => ({ ...prev, visible: false }));
 
-  const handleGoogleLogin = () => {
-    if (__DEV__) {
-      setGoogleModalVisible(true);
-    } else {
-      showAlert('Notice', 'Google Sign-In is only available in development mode.');
-    }
-  };
-
-  const handleSendOtp = () => {
-    if (!phone.trim()) {
-      setValidationErrors({ phone: 'Phone number is required' });
-      return;
-    }
-    setIsSendingOtp(true);
-    setTimeout(() => {
-      setIsSendingOtp(false);
-      setOtpSent(true);
-      showAlert(
-        '🔑 OTP Code Dispatched',
-        `A secure 4-digit verification code has been sent to ${phone}.${__DEV__ ? '\n\n(Use standard test code: 1234)' : ''}`,
-        [{ text: 'OK' }]
-      );
-    }, 1500);
-  };
-
-  const handleVerifyOtp = async () => {
-    if (!__DEV__) {
-      showAlert('Verification Failed', 'Invalid verification code.');
-      return;
-    }
-    if (otpCode !== '1234') {
-      showAlert('Verification Failed', 'Invalid verification code. Please enter the code sent to your phone (1234).');
-      return;
-    }
-    
+  const handleGoogleLogin = async () => {
+    if (loading || googleLoading) return;
     dispatch(clearError());
-    const sanitizePhone = phone.replace(/[^0-9]/g, '');
-    const genUsername = `user_${sanitizePhone}`;
-    const genEmail = `phone_${sanitizePhone}@getfood.pk`;
-    const genPassword = `PhonePass_${sanitizePhone.slice(-4)}!123`;
-
-    // Try logging in existing phone user first
-    let result = await dispatch(loginUser({ username: genUsername, password: genPassword }));
-    if (!loginUser.fulfilled.match(result)) {
-      // If user does not exist, register account automatically
-      result = await dispatch(registerUser({ username: genUsername, email: genEmail, password: genPassword, phone: phone.trim() }));
-    }
-
-    if (loginUser.fulfilled.match(result) || registerUser.fulfilled.match(result)) {
-      showAlert('Success', 'Phone verification successful! Welcome to GetFood.');
-    }
-  };
-
-  const handleSelectGoogleAccount = async (selectedEmail: string, displayName: string) => {
-    setGoogleModalVisible(false);
-    dispatch(clearError());
-    
-    const sanitizeName = displayName.toLowerCase().replace(/[^a-z0-9]/g, '_');
-    const genUsername = `g_${sanitizeName}`;
-    const genPassword = `GooglePass_${selectedEmail.slice(0, 4)}!123`;
-
-    let result = await dispatch(loginUser({ username: genUsername, password: genPassword }));
-    if (!loginUser.fulfilled.match(result)) {
-      result = await dispatch(registerUser({ username: genUsername, email: selectedEmail, password: genPassword, phone: '+92 300 1234567' }));
-    }
-
-    if (loginUser.fulfilled.match(result) || registerUser.fulfilled.match(result)) {
-      showAlert('Google Sign-In Success', `Welcome, ${displayName}! You have logged in with ${selectedEmail}.`);
+    setGoogleLoading(true);
+    try {
+      const nativeRes = await signInWithGoogleNative();
+      if (nativeRes.status === 'cancelled' || nativeRes.status === 'in_progress') {
+        return;
+      }
+      if (nativeRes.status === 'error') {
+        showAlert('Google Sign-In', nativeRes.message);
+        return;
+      }
+      await dispatch(googleLoginUser({ idToken: nativeRes.idToken }));
+    } finally {
+      setGoogleLoading(false);
     }
   };
 
@@ -277,15 +233,6 @@ export default function AuthScreen({ navigation, route }: { navigation: any; rou
   };
 
   const handleAuthAction = async () => {
-    if (activeTab === 'login' && loginMethod === 'phone') {
-      if (otpSent) {
-        handleVerifyOtp();
-      } else {
-        handleSendOtp();
-      }
-      return;
-    }
-
     setValidationErrors({});
     dispatch(clearError());
 
@@ -357,12 +304,13 @@ export default function AuthScreen({ navigation, route }: { navigation: any; rou
   };
 
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      style={styles.container}
-    >
-      <StatusBar style="dark" />
-      <ScrollView contentContainerStyle={styles.scrollContainer} showsVerticalScrollIndicator={false}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={{ flex: 1 }}
+      >
+        <StatusBar style="dark" />
+        <ScrollView contentContainerStyle={styles.scrollContainer} showsVerticalScrollIndicator={false}>
         
         {/* Top Back to Browsing Link */}
         {navigation.canGoBack() && (
@@ -383,20 +331,17 @@ export default function AuthScreen({ navigation, route }: { navigation: any; rou
           <TouchableOpacity
             activeOpacity={0.85}
             onPress={handleLogoPress}
-            style={styles.logoBadge}
+            style={styles.logoTouchTarget}
           >
             <Image
-              source={require('../assets/images/getfood_icon.png')}
-              style={styles.logoImage}
+              source={require('../assets/images/getfood_logo.png')}
+              style={styles.logoWordmarkImage}
               resizeMode="contain"
             />
           </TouchableOpacity>
-          <Image
-            source={require('../assets/images/getfood_logo.png')}
-            style={styles.logoWordmarkImage}
-            resizeMode="contain"
-          />
-          <Text style={styles.subtitleText}>Sign in to access 3 premium dining spots</Text>
+          <Text style={styles.subtitleText}>
+            Sign in to access {activeBrandCount} premium dining spots
+          </Text>
         </View>
 
         {/* Auth Tabs */}
@@ -427,67 +372,6 @@ export default function AuthScreen({ navigation, route }: { navigation: any; rou
 
         {/* Form Fields */}
         <View style={styles.formContainer}>
-          
-          {activeTab === 'login' && (
-            <View style={styles.methodContainer}>
-              <TouchableOpacity activeOpacity={0.75}
-                style={[styles.methodBtn, loginMethod === 'username' && styles.activeMethodBtn]}
-                onPress={() => setLoginMethod('username')}
-              >
-                <Text style={[styles.methodText, loginMethod === 'username' && styles.activeMethodText]}>Username Login</Text>
-              </TouchableOpacity>
-              <TouchableOpacity activeOpacity={0.75}
-                style={[styles.methodBtn, loginMethod === 'phone' && styles.activeMethodBtn]}
-                onPress={() => setLoginMethod('phone')}
-              >
-                <Text style={[styles.methodText, loginMethod === 'phone' && styles.activeMethodText]}>Phone OTP Login</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {activeTab === 'login' && loginMethod === 'phone' ? (
-            <>
-              {/* Phone Login Fields */}
-              <Text style={styles.fieldLabel}>Phone Number</Text>
-              <View style={[styles.inputWrapper, validationErrors.phone ? styles.inputError : null]}>
-                <Ionicons name="call-outline" size={20} color={COLORS.gray} style={styles.inputIcon} />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Enter your phone number (e.g. +923001234567)"
-                  keyboardType="phone-pad"
-                  value={phone}
-                  onChangeText={(text) => {
-                    setPhone(text);
-                    if (validationErrors.phone) {
-                      setValidationErrors(prev => ({ ...prev, phone: '' }));
-                    }
-                  }}
-                  editable={!otpSent}
-                />
-              </View>
-              {validationErrors.phone && (
-                <Text style={styles.errorText}>{validationErrors.phone}</Text>
-              )}
-
-              {otpSent && (
-                <>
-                  <Text style={styles.fieldLabel}>4-Digit Verification Code</Text>
-                  <View style={styles.inputWrapper}>
-                    <Ionicons name="key-outline" size={20} color={COLORS.gray} style={styles.inputIcon} />
-                    <TextInput
-                      style={styles.input}
-                      placeholder={__DEV__ ? "Enter verification code (1234)" : "Enter verification code"}
-                      keyboardType="number-pad"
-                      maxLength={4}
-                      value={otpCode}
-                      onChangeText={setOtpCode}
-                    />
-                  </View>
-                </>
-              )}
-            </>
-          ) : (
-            <>
               {/* Standard Username/Password Fields */}
               {/* Username Field */}
               <Text style={styles.fieldLabel}>
@@ -548,7 +432,9 @@ export default function AuthScreen({ navigation, route }: { navigation: any; rou
                     <Ionicons name="call-outline" size={20} color={COLORS.gray} style={styles.inputIcon} />
                     <TextInput
                       style={styles.input}
-                      placeholder="Enter your phone number (e.g. +923001234567)"
+                      placeholder="Phone (e.g. +923001234567)"
+                      multiline={false}
+                      numberOfLines={1}
                       keyboardType="phone-pad"
                       value={phone}
                       onChangeText={(text) => {
@@ -596,8 +482,6 @@ export default function AuthScreen({ navigation, route }: { navigation: any; rou
               {validationErrors.password && (
                 <Text style={styles.errorText}>{validationErrors.password}</Text>
               )}
-            </>
-          )}
 
           {activeTab === 'register' && password.length > 0 && (() => {
             const strength = getPasswordStrength(password);
@@ -635,36 +519,37 @@ export default function AuthScreen({ navigation, route }: { navigation: any; rou
           <TouchableOpacity
             style={[styles.submitButton, SHADOWS.medium]}
             onPress={handleAuthAction}
-            disabled={loading || isSendingOtp}
+            disabled={loading || googleLoading}
             activeOpacity={0.8}
           >
-            {loading || isSendingOtp ? (
+            {loading ? (
               <ActivityIndicator color={COLORS.white} />
             ) : (
               <Text style={styles.submitButtonText}>
-                {activeTab === 'register' 
-                  ? 'Create Account' 
-                  : loginMethod === 'phone' 
-                    ? otpSent 
-                      ? 'Verify & Login' 
-                      : 'Send OTP Code' 
-                    : 'Login'}
+                {activeTab === 'register' ? 'Create Account' : 'Login'}
               </Text>
             )}
           </TouchableOpacity>
 
           {/* Google Sign-In Button */}
           <TouchableOpacity
-            style={[styles.googleButton, SHADOWS.small]}
+            style={[styles.googleButton, SHADOWS.small, (loading || googleLoading) && { opacity: 0.7 }]}
             onPress={handleGoogleLogin}
-            disabled={loading}
+            disabled={loading || googleLoading}
             activeOpacity={0.8}
           >
-            <Image 
-              source={{ uri: 'https://upload.wikimedia.org/wikipedia/commons/thumb/5/53/Google_%22G%22_Logo.svg/512px-Google_%22G%22_Logo.svg.png' }} 
-              style={{ width: 22, height: 22, marginRight: 12 }}
-            />
-            <Text style={styles.googleButtonText}>Continue with Google</Text>
+            {googleLoading ? (
+              <ActivityIndicator size="small" color={COLORS.primary} />
+            ) : (
+              <>
+                <Image
+                  source={require('../assets/images/google_g.png')}
+                  style={{ width: 22, height: 22, marginRight: 12 }}
+                  resizeMode="contain"
+                />
+                <Text style={styles.googleButtonText}>Continue with Google</Text>
+              </>
+            )}
           </TouchableOpacity>
 
           {/* Separator */}
@@ -678,7 +563,7 @@ export default function AuthScreen({ navigation, route }: { navigation: any; rou
           <TouchableOpacity
             style={styles.guestButton}
             onPress={handleGuestLogin}
-            disabled={loading}
+            disabled={loading || googleLoading}
             activeOpacity={0.7}
           >
             <Text style={styles.guestButtonText}>Continue as Guest</Text>
@@ -688,11 +573,11 @@ export default function AuthScreen({ navigation, route }: { navigation: any; rou
           {/* Legal Links Footer */}
           <View style={{ marginTop: 24, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', flexWrap: 'wrap' }}>
             <Text style={{ fontSize: 12, color: COLORS.gray }}>By continuing, you agree to our </Text>
-            <TouchableOpacity onPress={() => navigation.navigate('Legal', { uri: 'https://foodsphere-admin.pages.dev/terms-of-service.html', title: 'Terms of Service' })}>
+            <TouchableOpacity onPress={() => navigation.navigate('Legal', { uri: 'https://admin.getfoodpk.com/terms-of-service', title: 'Terms of Service' })}>
               <Text style={{ fontSize: 12, color: COLORS.primary, fontWeight: '600', textDecorationLine: 'underline' }}>Terms of Service</Text>
             </TouchableOpacity>
             <Text style={{ fontSize: 12, color: COLORS.gray }}> and </Text>
-            <TouchableOpacity onPress={() => navigation.navigate('Legal', { uri: 'https://foodsphere-admin.pages.dev/privacy-policy.html', title: 'Privacy Policy' })}>
+            <TouchableOpacity onPress={() => navigation.navigate('Legal', { uri: 'https://admin.getfoodpk.com/privacy-policy', title: 'Privacy Policy' })}>
               <Text style={{ fontSize: 12, color: COLORS.primary, fontWeight: '600', textDecorationLine: 'underline' }}>Privacy Policy</Text>
             </TouchableOpacity>
           </View>
@@ -750,102 +635,6 @@ export default function AuthScreen({ navigation, route }: { navigation: any; rou
         </View>
       </Modal>
 
-      {/* Google Account Selector Modal */}
-      {__DEV__ && (
-        <Modal
-          visible={googleModalVisible}
-          animationType="slide"
-          transparent={true}
-          onRequestClose={() => setGoogleModalVisible(false)}
-        >
-          <View style={styles.modalOverlay}>
-            <View style={[styles.modalContent, SHADOWS.medium]}>
-              <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>Sign in with Google</Text>
-                <TouchableOpacity activeOpacity={0.75} onPress={() => setGoogleModalVisible(false)}>
-                  <Ionicons name="close" size={24} color={COLORS.dark} />
-                </TouchableOpacity>
-              </View>
-
-              <View style={styles.modalBody}>
-                <Text style={styles.forgotIntro}>
-                  Select an account to log in securely or type your own Gmail below to simulate a real OAuth sign-in.
-                </Text>
-
-                {/* Account 1 */}
-                <TouchableOpacity activeOpacity={0.75}
-                  style={styles.googleAccountItem}
-                  onPress={() => handleSelectGoogleAccount('abdullah.hey958@gmail.com', 'Abdullah Hey')}
-                >
-                  <View style={styles.googleAvatar}>
-                    <Text style={styles.googleAvatarText}>A</Text>
-                  </View>
-                  <View style={styles.googleAccountText}>
-                    <Text style={styles.googleAccountName}>Abdullah Hey</Text>
-                    <Text style={styles.googleAccountEmail}>abdullah.hey958@gmail.com</Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={16} color={COLORS.gray} />
-                </TouchableOpacity>
-
-                {/* Account 2 */}
-                <TouchableOpacity activeOpacity={0.75}
-                  style={styles.googleAccountItem}
-                  onPress={() => handleSelectGoogleAccount('heyabdullah958@gmail.com', 'Hey Abdullah')}
-                >
-                  <View style={[styles.googleAvatar, { backgroundColor: '#FF5722' }]}>
-                    <Text style={styles.googleAvatarText}>H</Text>
-                  </View>
-                  <View style={styles.googleAccountText}>
-                    <Text style={styles.googleAccountName}>Hey Abdullah</Text>
-                    <Text style={styles.googleAccountEmail}>heyabdullah958@gmail.com</Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={16} color={COLORS.gray} />
-                </TouchableOpacity>
-
-                {/* Custom Selector Input */}
-                <View style={styles.googleCustomInputWrapper}>
-                  <Text style={styles.fieldLabel}>Use Another Account</Text>
-                  <View style={styles.inputWrapper}>
-                    <Ionicons name="person-outline" size={20} color={COLORS.gray} style={styles.inputIcon} />
-                    <TextInput
-                      style={styles.input}
-                      placeholder="Enter your Display Name"
-                      value={customGoogleName}
-                      onChangeText={setCustomGoogleName}
-                    />
-                  </View>
-                  <View style={styles.inputWrapper}>
-                    <Ionicons name="mail-outline" size={20} color={COLORS.gray} style={styles.inputIcon} />
-                    <TextInput
-                      style={styles.input}
-                      placeholder="Enter your Gmail address"
-                      keyboardType="email-address"
-                      value={customGoogleEmail}
-                      onChangeText={setCustomGoogleEmail}
-                      autoCapitalize="none"
-                    />
-                  </View>
-                  
-                  <TouchableOpacity activeOpacity={0.9}
-                    style={styles.modalSaveBtn}
-                    onPress={() => {
-                      if (!customGoogleEmail.trim() || !validateEmail(customGoogleEmail.trim())) {
-                        showAlert('Error', 'Please enter a valid Gmail address.');
-                        return;
-                      }
-                      const name = customGoogleName.trim() || customGoogleEmail.split('@')[0];
-                      handleSelectGoogleAccount(customGoogleEmail.trim(), name);
-                    }}
-                  >
-                    <Text style={styles.modalSaveBtnText}>Continue with Custom Gmail</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-            </View>
-          </View>
-        </Modal>
-      )}
-
       {/* Custom Alert Modal */}
       <CustomAlertModal
         visible={alertConfig.visible}
@@ -864,7 +653,8 @@ export default function AuthScreen({ navigation, route }: { navigation: any; rou
         />
       )}
 
-    </KeyboardAvoidingView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 
@@ -876,35 +666,21 @@ const styles = StyleSheet.create({
   scrollContainer: {
     flexGrow: 1,
     paddingHorizontal: SPACING.lg,
-    paddingTop: Platform.OS === 'ios' ? 60 : 40,
+    paddingTop: SPACING.md,
     paddingBottom: Platform.OS === 'android' ? 80 : SPACING.xl,
   },
   headerContainer: {
     alignItems: 'center',
     marginBottom: SPACING.xl,
   },
-  logoBadge: {
-    width: 64,
-    height: 64,
-    borderRadius: 20,
+  logoTouchTarget: {
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: SPACING.sm,
-    shadowColor: COLORS.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 6,
-    elevation: 5,
-  },
-  logoImage: {
-    width: 64,
-    height: 64,
-    borderRadius: 18,
+    marginBottom: SPACING.xs,
   },
   logoWordmarkImage: {
-    width: 170,
-    height: 48,
-    marginTop: 2,
+    width: 200,
+    height: 56,
   },
   titleText: {
     ...FONTS.title,
@@ -998,6 +774,8 @@ const styles = StyleSheet.create({
     flex: 1,
     color: COLORS.dark,
     fontSize: 15,
+    paddingVertical: 0,
+    ...(Platform.OS === 'android' ? { includeFontPadding: false } : {}),
   },
   errorText: {
     fontSize: 12,
@@ -1148,72 +926,5 @@ const styles = StyleSheet.create({
     color: COLORS.white,
     fontSize: 15,
     fontWeight: 'bold',
-  },
-  methodContainer: {
-    flexDirection: 'row',
-    backgroundColor: COLORS.light,
-    borderRadius: 10,
-    padding: 3,
-    marginBottom: SPACING.lg,
-  },
-  methodBtn: {
-    flex: 1,
-    paddingVertical: 8,
-    alignItems: 'center',
-    borderRadius: 8,
-  },
-  activeMethodBtn: {
-    backgroundColor: COLORS.white,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 1,
-  },
-  methodText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.gray,
-  },
-  activeMethodText: {
-    color: COLORS.primary,
-    fontWeight: 'bold',
-  },
-  googleAccountItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.lightGray,
-  },
-  googleAvatar: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#3F51B5',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: SPACING.md,
-  },
-  googleAvatarText: {
-    color: COLORS.white,
-    fontWeight: 'bold',
-    fontSize: 16,
-  },
-  googleAccountText: {
-    flex: 1,
-  },
-  googleAccountName: {
-    fontSize: 14.5,
-    fontWeight: 'bold',
-    color: COLORS.dark,
-  },
-  googleAccountEmail: {
-    fontSize: 12,
-    color: COLORS.gray,
-    marginTop: 2,
-  },
-  googleCustomInputWrapper: {
-    marginTop: SPACING.md,
   },
 });

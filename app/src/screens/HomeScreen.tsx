@@ -102,7 +102,7 @@ const PROTOTYPE_STYLES: Record<string, { colors: readonly [string, string, ...st
 const BRAND_DATA: Record<string, { name: string; slug: string; emoji: string; colors: readonly [string, string, ...string[]] }> = {
   'jushhpk': { name: 'Jushh PK', slug: 'jushhpk', emoji: '🍔', colors: ['#E65100', '#BF360C'] },
   'tandooristoppk': { name: 'Tandoori Stop', slug: 'tandooristoppk', emoji: '🍗🔥', colors: ['#C81E1E', '#7F1D1D'] },
-  'getafomo': { name: 'Get A Fomo', slug: 'getafomo', emoji: '☕🍰', colors: ['#6B3F25', '#2C1810'] },
+  'getafomo': { name: 'Fomo', slug: 'getafomo', emoji: '☕🍰', colors: ['#6B3F25', '#2C1810'] },
   'dineatblue': { name: 'Blue', slug: 'dineatblue', emoji: '🐟', colors: ['#16384C', '#0B1F2D'] },
   'seenbanao': { name: 'Seen Banao', slug: 'seenbanao', emoji: '🔥', colors: ['#3E1F00', '#FF5722'] },
   'sandmelts': { name: 'Sand Melts', slug: 'sandmelts', emoji: '🥪', colors: ['#FF6B00', '#FF3CAC'] },
@@ -114,7 +114,7 @@ const formatBrandDisplayName = (brand: any): string => {
   const slug = (brand.slug || brand.name || '').toLowerCase().replace(/\s+/g, '');
   if (slug.includes('tandoori')) return 'Tandoori Stop';
   if (slug.includes('jush')) return 'Jushh PK';
-  if (slug.includes('fomo')) return 'Get A Fomo';
+  if (slug.includes('fomo')) return 'Fomo';
   if (slug.includes('blue')) return 'Blue';
   return brand.name || 'Restaurant';
 };
@@ -221,7 +221,7 @@ export const FALLBACK_FLASH_DEALS = [
     discount_value: '20.00',
     discount_display_text: '20% OFF',
     restaurant: 7,
-    restaurant_name: 'Get A Fomo',
+    restaurant_name: 'Fomo',
     restaurant_slug: 'getafomo',
     order_mode: 'ALL',
     is_active: true,
@@ -259,7 +259,7 @@ const DynamicHeroBannerSection = React.memo(({ deals, fulfillmentMode, onPressBa
 
   // Filter active deals according to mode and active date
   const activeBanners = React.useMemo(() => {
-    const candidateDeals = (!deals || deals.length === 0) ? FALLBACK_FLASH_DEALS : deals;
+    const candidateDeals = deals || [];
     const now = Date.now();
     const validDeals = candidateDeals.filter((d: any) => {
       if (d.is_active === false) return false;
@@ -275,13 +275,31 @@ const DynamicHeroBannerSection = React.memo(({ deals, fulfillmentMode, onPressBa
       return true;
     });
 
-    const pool = validDeals.length > 0 ? validDeals : FALLBACK_FLASH_DEALS;
+    const pool = validDeals;
+    if (pool.length === 0) return [];
+
+    const normalizeMode = (d: any) => {
+      const m = String(d.order_mode || '').toUpperCase();
+      if (m === 'PICKUP' || m === 'TAKEAWAY') return 'PICKUP';
+      if (m === 'DINE_IN' || (!m && d.is_dine_in_only)) return 'DINE_IN';
+      if (m === 'DELIVERY') return 'DELIVERY';
+      return 'ALL';
+    };
 
     if (fulfillmentMode === 'DINE_IN') {
-      const dineInDeals = pool.filter((d: any) => d.order_mode === 'DINE_IN' || d.is_dine_in_only);
-      return dineInDeals.length > 0 ? dineInDeals : pool.filter((d: any) => d.order_mode !== 'DELIVERY');
+      const dineInDeals = pool.filter((d: any) => normalizeMode(d) === 'DINE_IN');
+      return dineInDeals.length > 0 ? dineInDeals : pool.filter((d: any) => normalizeMode(d) === 'ALL');
     }
-    return pool.filter((d: any) => d.order_mode !== 'DINE_IN' && !d.is_dine_in_only);
+    if (fulfillmentMode === 'TAKEAWAY' || fulfillmentMode === 'PICKUP') {
+      return pool.filter((d: any) => {
+        const mode = normalizeMode(d);
+        return mode === 'PICKUP' || mode === 'ALL';
+      });
+    }
+    return pool.filter((d: any) => {
+      const mode = normalizeMode(d);
+      return mode === 'DELIVERY' || mode === 'ALL';
+    });
   }, [deals, fulfillmentMode]);
 
   // Keep index safely bounded
@@ -337,7 +355,9 @@ const DynamicHeroBannerSection = React.memo(({ deals, fulfillmentMode, onPressBa
         keyExtractor={(item, index) => `${item.id || item.title}-${index}`}
         renderItem={({ item: currentDeal }) => {
           const brand = resolveBrandInfo(currentDeal);
-          const isDineIn = currentDeal.order_mode === 'DINE_IN' || currentDeal.is_dine_in_only || fulfillmentMode === 'DINE_IN';
+          const rawMode = String(currentDeal.order_mode || '').toUpperCase();
+          const isDineIn = rawMode === 'DINE_IN' || (!rawMode && currentDeal.is_dine_in_only) || fulfillmentMode === 'DINE_IN';
+          const isPickupDeal = rawMode === 'PICKUP' || rawMode === 'TAKEAWAY';
           const isRecurring = currentDeal.timing_type === 'RECURRING_DAILY';
 
           const discountText = currentDeal.discount_display_text || (currentDeal.discount_value
@@ -346,6 +366,8 @@ const DynamicHeroBannerSection = React.memo(({ deals, fulfillmentMode, onPressBa
 
           const tagText = isDineIn
             ? '🍽️ DINE-IN EXCLUSIVE'
+            : isPickupDeal
+            ? '🛍️ PICKUP / TAKEAWAY ONLY'
             : isRecurring
             ? `🌙 MIDNIGHT DEAL • ${brand.name.toUpperCase()}`
             : `⚡ FLASH SALE • ${brand.name.toUpperCase()}`;
@@ -475,11 +497,22 @@ const CategoryChip = React.memo(({ item, isSelected, onSelect }: { item: typeof 
 ));
 
 // Memoized Restaurant Card Component with Dine-In Badges
+const optimizeCloudinaryCover = (uri?: string | null) => {
+  if (!uri || typeof uri !== 'string') return undefined;
+  if (uri.includes('res.cloudinary.com') && uri.includes('/image/upload/') && !uri.includes('f_jpg')) {
+    return uri.replace('/image/upload/', '/image/upload/f_jpg,q_auto:good,w_800/');
+  }
+  return uri;
+};
+
 const RestaurantCard = React.memo(({ brand, fulfillmentMode, onPress }: { brand: any, fulfillmentMode: string, onPress: (slug: string) => void }) => {
   if (!brand || !brand.name || !brand.slug) return null;
+  const [coverFailed, setCoverFailed] = React.useState(false);
   const styleData = PROTOTYPE_STYLES[brand.slug] || PROTOTYPE_STYLES['default'];
   const isOpen = isBrandOpen(brand);
   const isDineInAvailable = brand.is_dine_in_enabled !== false;
+  const rawCover = getImageUrl(brand.banner_image || brand.cover_image);
+  const coverUri = optimizeCloudinaryCover(typeof rawCover === 'string' ? rawCover : rawCover?.uri);
 
   return (
     <TouchableOpacity
@@ -497,10 +530,19 @@ const RestaurantCard = React.memo(({ brand, fulfillmentMode, onPress }: { brand:
         end={{ x: 1, y: 1 }}
         style={[styles.brandBand, { alignItems: 'center', justifyContent: 'center' }]}
       >
-        <Image 
-          source={getImageUrl(brand.banner_image || brand.cover_image)} 
-          style={[StyleSheet.absoluteFill, { opacity: (brand.banner_image || brand.cover_image) ? 0.8 : 0.2 }]} 
-          resizeMode="cover"
+        {coverUri && !coverFailed ? (
+          <Image
+            source={{ uri: coverUri }}
+            style={[StyleSheet.absoluteFill, { opacity: 0.95 }]}
+            resizeMode="cover"
+            onError={() => setCoverFailed(true)}
+          />
+        ) : null}
+        <LinearGradient
+          colors={['rgba(15,23,42,0.12)', 'rgba(15,23,42,0.52)']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 0, y: 1 }}
+          style={StyleSheet.absoluteFill}
         />
         {!(brand.banner_image || brand.cover_image) && (
           <Text style={{ fontSize: 40, position: 'absolute', zIndex: 2 }}>{styleData.emoji}</Text>
@@ -587,7 +629,7 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
   const [unratedOrder, setUnratedOrder] = React.useState<any | null>(null);
   const [showNotifModal, setShowNotifModal] = React.useState(false);
   const [notifications, setNotifications] = React.useState<InAppNotification[]>([]);
-  const [flashDeals, setFlashDeals] = React.useState<any[]>(FALLBACK_FLASH_DEALS);
+  const [flashDeals, setFlashDeals] = React.useState<any[]>([]);
   const [activeGuestOrder, setActiveGuestOrder] = React.useState<any>(null);
   const [isTabSwitching, setIsTabSwitching] = React.useState(false);
 
@@ -610,9 +652,7 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
         if (d.timing_type === 'RECURRING_DAILY') return true;
         return parseDateSafe(d.start_time) <= now && parseDateSafe(d.end_time) >= now;
       });
-      if (valid.length > 0) {
-        setFlashDeals(valid);
-      }
+      setFlashDeals(valid);
     } catch (e) {
       if (__DEV__) console.log('Flash deals fetch error', e);
     }
@@ -647,6 +687,8 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
         const updated = {
           ...parsed,
           status: liveStatus,
+          orderType: liveOrder?.order_type || parsed.orderType || 'DELIVERY',
+          statusLabel: liveOrder?.status_label || parsed.statusLabel || '',
           displayOrderId: liveOrder.display_order_id || parsed.displayOrderId
         };
         await AsyncStorage.setItem('@getfood_active_guest_order', JSON.stringify(updated));
@@ -678,8 +720,8 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
   const checkUnratedDeliveredOrders = React.useCallback(async () => {
     if (!isAuthenticated || !user || user.is_guest) return;
     try {
-      const res = await api.get('/orders/');
-      const results = Array.isArray(res.data) ? res.data : (res.data?.results || []);
+      const res: any = await api.get('/orders/my-orders/');
+      const results = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : (res?.results || res?.data?.results || []));
       const deliveredOrders = results.filter((o: any) => o.status?.toLowerCase() === 'delivered');
 
       // Batch check all delivered orders' review status at once
@@ -691,6 +733,7 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
       storageResults.forEach(([key, val]: [string, string | null]) => { statusMap[key] = val; });
 
       for (const order of deliveredOrders) {
+        if (order.has_reviewed) continue;
         const reviewed = statusMap[`reviewed_order_${order.id}`];
         const dismissed = statusMap[`dismissed_feedback_order_${order.id}`];
         if (reviewed !== 'true' && dismissed !== 'true') {
@@ -708,8 +751,9 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
           const dismissed = await AsyncStorage.getItem(`dismissed_feedback_order_${orderId}`);
           if (reviewed !== 'true' && dismissed !== 'true') {
             const guestRes = await api.get(`/orders/${orderId}/`);
-            if (guestRes.data?.status?.toLowerCase() === 'delivered') {
-              setUnratedOrder(guestRes.data);
+            const guestOrder = guestRes?.data || guestRes;
+            if (guestOrder?.status?.toLowerCase() === 'delivered') {
+              setUnratedOrder(guestOrder);
               return;
             }
           }
@@ -717,7 +761,7 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
       } catch (guestErr) {}
       setUnratedOrder(null);
     }
-  }, []);
+  }, [isAuthenticated, user]);
 
   const filteredRestaurants = React.useMemo(() => {
     const activeBrands = ['tandooristoppk', 'jushhpk', 'getafomo', 'dineatblue'];
@@ -765,10 +809,10 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
   React.useEffect(() => {
     const assetsToPrefetch = [
       // 4 Active Brand Covers
-      'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/foodsphere/dineatblue/blue_seafood_platter.png',
-      'https://res.cloudinary.com/qodsfm34/image/upload/menu_items/jushh_banner_collage.jpg',
-      'https://res.cloudinary.com/qodsfm34/image/upload/v1/restaurants/covers/tandoori_stop_cover_jnfd2d',
-      'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/foodsphere/getafomo/cover.png',
+      'https://res.cloudinary.com/qodsfm34/image/upload/f_jpg,q_auto:good,w_800/foodsphere/dineatblue/blue_seafood_platter.png',
+      'https://res.cloudinary.com/qodsfm34/image/upload/f_jpg,q_auto:good,w_800/menu_items/jushh_banner_collage.jpg',
+      'https://res.cloudinary.com/qodsfm34/image/upload/f_jpg,q_auto:good,w_800/v1/restaurants/covers/tandoori_stop_cover_jnfd2d',
+      'https://res.cloudinary.com/qodsfm34/image/upload/f_jpg,q_auto:good,w_800/foodsphere/getafomo/cover.png',
       // 4 Active Brand Logos
       'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_200/foodsphere/dineatblue/logo.png',
       'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_200/foodsphere/jushhpk/logo.jpg',
@@ -944,31 +988,44 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
         onPressBanner={handlePressBanner}
       />
 
-      {activeGuestOrder && (
-        <TouchableOpacity
-          activeOpacity={0.9}
-          style={styles.activeGuestOrderBanner}
-          onPress={() => navigation.navigate('Tracking', { 
-            orderId: activeGuestOrder.orderId || activeGuestOrder.id,
-            trackingToken: activeGuestOrder.trackingToken || activeGuestOrder.tracking_token
-          })}
-        >
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-            <Text style={{ fontSize: 22 }}>🛵</Text>
-            <View style={{ flex: 1 }}>
-              <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '800' }}>
-                Active Order {activeGuestOrder.displayOrderId || `#${activeGuestOrder.orderId}`}
-              </Text>
-              <Text style={{ color: '#E0F2FE', fontSize: 11, fontWeight: '600' }}>
-                Status: {(activeGuestOrder.status || 'PREPARING').toUpperCase().replace('_', ' ')}
-              </Text>
+      {activeGuestOrder && (() => {
+        const isPickupBanner = activeGuestOrder.orderType === 'PICKUP' || activeGuestOrder.orderType === 'TAKEAWAY';
+        const isDineInBanner = activeGuestOrder.orderType === 'DINE_IN';
+        const rawSt = (activeGuestOrder.status || 'preparing').toLowerCase();
+        const statusText = activeGuestOrder.statusLabel || (
+          rawSt === 'out_for_delivery' ? (isPickupBanner ? 'Ready for Pickup' : 'Out for Delivery') :
+          rawSt === 'received' || rawSt === 'pending' ? 'Order Received' :
+          rawSt === 'preparing' ? 'Preparing' :
+          rawSt === 'delivered' ? (isPickupBanner ? 'Picked Up' : 'Delivered') :
+          rawSt.replace(/_/g, ' ')
+        );
+        return (
+          <TouchableOpacity
+            activeOpacity={0.9}
+            style={styles.activeGuestOrderBanner}
+            onPress={() => navigation.navigate('Tracking', { 
+              orderId: activeGuestOrder.orderId || activeGuestOrder.id,
+              displayOrderId: activeGuestOrder.displayOrderId,
+              trackingToken: activeGuestOrder.trackingToken || activeGuestOrder.tracking_token
+            })}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+              <Text style={{ fontSize: 22 }}>{isPickupBanner ? '🛍️' : isDineInBanner ? '🍽️' : '🛵'}</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '800' }}>
+                  Active Order {activeGuestOrder.displayOrderId || `#${activeGuestOrder.orderId}`}
+                </Text>
+                <Text style={{ color: '#E0F2FE', fontSize: 11, fontWeight: '600' }}>
+                  Status: {statusText}
+                </Text>
+              </View>
             </View>
-          </View>
-          <View style={{ backgroundColor: 'rgba(255,255,255,0.25)', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 }}>
-            <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>Track →</Text>
-          </View>
-        </TouchableOpacity>
-      )}
+            <View style={{ backgroundColor: 'rgba(255,255,255,0.25)', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 }}>
+              <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>Track →</Text>
+            </View>
+          </TouchableOpacity>
+        );
+      })()}
 
       {unratedOrder && (
         <View style={styles.feedbackBannerContainer}>
@@ -984,7 +1041,7 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
                 <View style={{ flex: 1 }}>
                   <Text style={styles.feedbackBannerTitle}>Bon Appétit! How was your meal?</Text>
                   <Text style={styles.feedbackBannerSub}>
-                    Rate your recent order from {unratedOrder.restaurant?.name || unratedOrder.restaurant_name || 'GetFood'} (#{unratedOrder.id}) ⭐
+                    Rate your recent order from {unratedOrder.restaurant?.name || unratedOrder.restaurant_name || 'GetFood'} ({unratedOrder.display_order_id || `#${unratedOrder.id}`}) ⭐
                   </Text>
                 </View>
               </View>
@@ -1011,6 +1068,7 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
                 onPress={() => {
                   navigation.navigate('Tracking', {
                     orderId: unratedOrder.id,
+                    displayOrderId: unratedOrder.display_order_id,
                     rate: true,
                     openReviewModal: true,
                   });

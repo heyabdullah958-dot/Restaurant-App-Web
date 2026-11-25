@@ -56,6 +56,7 @@ class Command(BaseCommand):
                 'phone': '0321-8484111',
             },
             'getafomo': {
+                'name': 'Fomo',
                 'city': 'Lahore',
                 'address': '65, Block D1, Gulberg III, Lahore',
                 'phone': '0321-2784841',

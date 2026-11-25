@@ -19,12 +19,12 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, SPACING, SHADOWS, FONTS } from '../theme';
 
-const OrderSteps = () => {
+const OrderSteps = ({ isPickup }: { isPickup: boolean }) => {
   const steps = [
     { icon: 'checkmark-circle', label: 'Order Placed', done: true },
     { icon: 'restaurant', label: 'Preparing', done: false },
-    { icon: 'bicycle', label: 'Out for Delivery', done: false },
-    { icon: 'home', label: 'Delivered', done: false },
+    { icon: isPickup ? 'storefront' : 'bicycle', label: isPickup ? 'Ready for Pickup' : 'Out for Delivery', done: false },
+    { icon: isPickup ? 'bag-check' : 'home', label: isPickup ? 'Picked Up' : 'Delivered', done: false },
   ];
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', marginVertical: 16, paddingHorizontal: 12 }}>
@@ -56,8 +56,16 @@ const OrderSteps = () => {
 type RootStackParamList = {
   Home: undefined;
   Main: undefined;
-  Tracking: { orderId: number };
-  OrderConfirmation: { orderId: number; loyaltyPointsEarned?: number; branchName?: string };
+  Tracking: { orderId: number | string; displayOrderId?: string; trackingToken?: string };
+  OrderConfirmation: {
+    orderId: number | string;
+    displayOrderId?: string;
+    loyaltyPointsEarned?: number;
+    branchName?: string;
+    branchAddress?: string;
+    orderType?: string;
+    trackingToken?: string;
+  };
 };
 
 type OrderConfirmationRouteProp = RouteProp<RootStackParamList, 'OrderConfirmation'>;
@@ -66,7 +74,17 @@ type NavigationProp = NativeStackNavigationProp<RootStackParamList, 'OrderConfir
 export default function OrderConfirmationScreen() {
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute<OrderConfirmationRouteProp>();
-  const { orderId, loyaltyPointsEarned = 0, branchName } = route.params || {};
+  const {
+    orderId,
+    displayOrderId,
+    loyaltyPointsEarned = 0,
+    branchName,
+    branchAddress,
+    orderType,
+    trackingToken,
+  } = route.params || {};
+  const isPickup = orderType === 'PICKUP' || orderType === 'TAKEAWAY';
+  const formattedOrderId = displayOrderId || (orderId ? (String(orderId).startsWith('#') ? String(orderId) : `#${orderId}`) : 'N/A');
 
   // Animation values
   const scaleValue = useRef(new Animated.Value(0.3)).current;
@@ -91,7 +109,7 @@ export default function OrderConfirmationScreen() {
 
       api.get(`/orders/${orderId}/`)
         .then((res: any) => {
-          const data = res?.data?.data || res?.data;
+          const data = res?.data?.data || res?.data || res;
           if (data) {
             setOrderStatus(data.status);
             const rId = data.restaurant?.id || data.restaurant;
@@ -155,7 +173,11 @@ export default function OrderConfirmationScreen() {
   }, [scaleValue, opacityValue, contentOpacity]);
 
   const handleTrackOrder = () => {
-    navigation.replace('Tracking', { orderId });
+    navigation.replace('Tracking', {
+      orderId,
+      displayOrderId: displayOrderId || (typeof orderId === 'string' ? orderId : undefined),
+      trackingToken,
+    });
   };
 
   const handleBackToHome = () => {
@@ -185,28 +207,35 @@ export default function OrderConfirmationScreen() {
 
         {/* Animated Content */}
         <Animated.View style={[styles.textContainer, { opacity: contentOpacity, width: '100%' }]}>
-          <OrderSteps />
+          <OrderSteps isPickup={isPickup} />
           <Text style={styles.successTitle}>Order Placed!</Text>
           <Text style={styles.successSubtitle}>
-            Your order has been sent to the restaurant.
+            {isPickup
+              ? 'Your pickup order has been sent to the branch.'
+              : 'Your order has been sent to the restaurant.'}
           </Text>
 
           {/* Order Info Card */}
           <View style={styles.infoCard}>
             <Text style={styles.infoLabel}>ORDER ID</Text>
-            <Text style={styles.infoValue}>#{orderId || 'N/A'}</Text>
+            <Text style={styles.infoValue}>{formattedOrderId}</Text>
             
             <View style={styles.divider} />
             
             <View style={styles.paymentRow}>
-              <Ionicons name="card" size={16} color={COLORS.primary} style={styles.paymentIcon} />
-              <Text style={styles.paymentMethodText}>Cash on Delivery (COD)</Text>
+              <Ionicons name={isPickup ? 'storefront-outline' : 'card'} size={16} color={COLORS.primary} style={styles.paymentIcon} />
+              <Text style={styles.paymentMethodText}>
+                {isPickup ? 'Cash at Counter (Pay on Pickup)' : 'Cash on Delivery (COD)'}
+              </Text>
             </View>
             <View style={styles.divider} />
             <View style={styles.etaRow}>
               <Ionicons name="time-outline" size={16} color={COLORS.secondary} />
               <Text style={styles.etaText}>
-                Estimated Delivery: <Text style={{ fontWeight: 'bold', color: COLORS.dark }}>30–45 minutes</Text>
+                {isPickup ? 'Estimated Pickup: ' : 'Estimated Delivery: '}
+                <Text style={{ fontWeight: 'bold', color: COLORS.dark }}>
+                  {isPickup ? '20–25 minutes' : '30–45 minutes'}
+                </Text>
               </Text>
             </View>
             {branchName ? (
@@ -214,9 +243,15 @@ export default function OrderConfirmationScreen() {
                 <View style={styles.divider} />
                 <View style={styles.etaRow}>
                   <Ionicons name="location" size={16} color={COLORS.primary} />
-                  <Text style={styles.etaText}>
-                    Assigned Branch: <Text style={{ fontWeight: 'bold', color: COLORS.primary }}>{branchName}</Text>
-                  </Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.etaText}>
+                      {isPickup ? 'Pickup Branch: ' : 'Assigned Branch: '}
+                      <Text style={{ fontWeight: 'bold', color: COLORS.primary }}>{branchName}</Text>
+                    </Text>
+                    {isPickup && branchAddress ? (
+                      <Text style={{ fontSize: 12, color: COLORS.gray, marginTop: 2 }}>{branchAddress}</Text>
+                    ) : null}
+                  </View>
                 </View>
               </>
             ) : null}

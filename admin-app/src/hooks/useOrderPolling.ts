@@ -16,7 +16,7 @@ export const useOrderPolling = (intervalMs: number = 15000) => {
   const pollOrders = useCallback(async () => {
     if (!isAuthenticated) return;
     try {
-      await dispatch(fetchOrdersThunk({ isRefresh: true }));
+      await dispatch(fetchOrdersThunk({ isRefresh: true, silent: true }));
     } catch (err) {
       console.warn('Order polling fetch failed:', err);
     }

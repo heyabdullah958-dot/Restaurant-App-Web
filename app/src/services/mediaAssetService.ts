@@ -1,6 +1,6 @@
 /**
  * Media Asset Service for GetFood Mobile Application
- * Manages original food photography asset bindings and validates media sources across Dine At Blue, Jushh PK, Tandoori Stop, and GET A FOMO.
+ * Manages original food photography asset bindings and validates media sources across Dine At Blue, Jushh PK, Tandoori Stop, and Fomo.
  * Enforces strict brand isolation to prevent cross-brand asset leakage.
  */
 
@@ -47,15 +47,7 @@ export const BLUE_ORIGINAL_ASSETS: Record<string, string> = {
   'chicken chilli dry': 'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/foodsphere/dineatblue/chicken_platter_2person.png',
   'sweet & sour chicken': 'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/foodsphere/dineatblue/chicken_platter_2person.png',
   'house special chicken': 'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/foodsphere/dineatblue/chicken_platter_2person.png',
-  'green apple mojito': 'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/foodsphere/dineatblue/logo.png',
-  'fresh lemonade': 'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/foodsphere/dineatblue/logo.png',
-  'pepsi / 7up (tin)': 'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/foodsphere/dineatblue/logo.png',
-  'mineral water (small)': 'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/foodsphere/dineatblue/logo.png',
-  'peach mojito': 'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/foodsphere/dineatblue/logo.png',
-  'blueberry mojito': 'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/foodsphere/dineatblue/logo.png',
-  'strawberry mojito': 'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/foodsphere/dineatblue/logo.png',
   'steak fries': 'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/foodsphere/dineatblue/fish_and_chips.png',
-  'butter mushroom rice': 'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/foodsphere/dineatblue/logo.png',
   'special dynamite dip': 'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/foodsphere/dineatblue/dynamite_prawns.png',
   'roasted potatoes': 'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/foodsphere/dineatblue/fish_and_chips.png',
 };
@@ -130,7 +122,7 @@ export const TANDOORI_ORIGINAL_ASSETS: Record<string, string> = {
   'mint margaritas': 'https://res.cloudinary.com/qodsfm34/image/upload/menu_items/ts_1346_IMG_7577.JPG_faehdg',
 };
 
-// 4. GET A FOMO ORIGINAL ASSETS (Specialty Cafe & Bakery)
+// 4. FOMO ORIGINAL ASSETS (Specialty Cafe & Bakery)
 export const FOMO_ORIGINAL_ASSETS: Record<string, string> = {};
 
 // Combined Dictionary for legacy lookups
@@ -207,24 +199,8 @@ export const isImageAppropriateForBrand = (url: string, brandKey?: string | numb
 
   // If viewing Dine At Blue
   if (key.includes('blue') || key === '2') {
-    if (cleanUrl.includes('jushh') || cleanUrl.includes('tandoori') || cleanUrl.includes('fomo') || cleanUrl.includes('seenbanao')) {
-      return false;
-    }
-    // Strictly reject Jushh PK branded drink cans, bottled water & fries
-    if (
-      cleanUrl.includes('green_apple_mojito') ||
-      cleanUrl.includes('blueberry_mojito') ||
-      cleanUrl.includes('strawberry_mojito') ||
-      cleanUrl.includes('peach_mojito') ||
-      cleanUrl.includes('lemon_mojito') ||
-      cleanUrl.includes('soft_drink') ||
-      cleanUrl.includes('water_bottle') ||
-      cleanUrl.includes('chicken_doner_fries') ||
-      cleanUrl.includes('beef_doner_fries') ||
-      cleanUrl.includes('addon_rice') ||
-      cleanUrl.includes('garlic_dip') ||
-      cleanUrl.includes('pita_bread')
-    ) {
+    // Strictly isolate Dine At Blue: accept ONLY official Dine At Blue assets
+    if (!cleanUrl.includes('dineatblue')) {
       return false;
     }
     return true;
@@ -246,7 +222,7 @@ export const isImageAppropriateForBrand = (url: string, brandKey?: string | numb
     return true;
   }
 
-  // If viewing Get A Fomo
+  // If viewing Fomo
   if (key.includes('fomo') || key === '7') {
     if (cleanUrl.includes('dineatblue') || cleanUrl.includes('jushh') || cleanUrl.includes('tandoori') || cleanUrl.includes('ts_')) {
       return false;
@@ -382,7 +358,7 @@ export const formatBrandDisplayName = (brand: any): string => {
   const slug = (brand.slug || brand.name || '').toLowerCase().replace(/\s+/g, '');
   if (slug.includes('tandoori')) return 'Tandoori Stop';
   if (slug.includes('jush')) return 'Jushh PK';
-  if (slug.includes('fomo')) return 'Get A Fomo';
+  if (slug.includes('fomo')) return 'Fomo';
   if (slug.includes('blue')) return 'Blue';
   return brand.name || 'Restaurant';
 };

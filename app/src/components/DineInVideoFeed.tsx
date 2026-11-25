@@ -11,8 +11,11 @@ import {
   Modal,
   FlatList,
   StatusBar,
+  AppState,
+  AppStateStatus,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useIsFocused } from '@react-navigation/native';
 import { WebView } from 'react-native-webview';
 import { useDispatch } from 'react-redux';
 import { Ionicons } from '@expo/vector-icons';
@@ -69,6 +72,7 @@ const BRAND_SLUG_MAP: Record<string, string> = {
   'tandoori stop': 'tandooristoppk',
   'getafomo': 'getafomo',
   'get a fomo': 'getafomo',
+  'fomo': 'getafomo',
   'dineatblue': 'dineatblue',
   'blue': 'dineatblue',
 };
@@ -508,13 +512,48 @@ const ReelSlide: React.FC<ReelSlideProps> = React.memo(({
   );
 });
 
+export const extractPostsList = (res: any): DineInFeedPost[] => {
+  if (!res) return [];
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res.data)) return res.data;
+  if (Array.isArray(res.results)) return res.results;
+  if (Array.isArray(res.data?.results)) return res.data.results;
+  if (Array.isArray(res.data?.data)) return res.data.data;
+  return [];
+};
+
+export const areReelListsEqual = (a: DineInFeedPost[], b: DineInFeedPost[]): boolean => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const itemA = a[i];
+    const itemB = b[i];
+    if (
+      itemA.id !== itemB.id ||
+      itemA.is_active !== itemB.is_active ||
+      itemA.title !== itemB.title ||
+      itemA.media_url !== itemB.media_url ||
+      itemA.thumbnail_url !== itemB.thumbnail_url ||
+      itemA.restaurant !== itemB.restaurant ||
+      itemA.linked_item_details?.id !== itemB.linked_item_details?.id ||
+      itemA.linked_item_details?.price !== itemB.linked_item_details?.price ||
+      itemA.linked_item_details?.is_available !== itemB.linked_item_details?.is_available
+    ) {
+      return false;
+    }
+  }
+  return true;
+};
+
 export const DineInVideoFeed: React.FC<DineInVideoFeedProps> = ({
   fulfillmentMode,
   onSelectRestaurant,
   refreshTrigger,
 }) => {
   const dispatch = useDispatch<AppDispatch>();
-  const [posts, setPosts] = useState<DineInFeedPost[]>([]);
+  const isFocused = useIsFocused();
+  const [posts, setPosts] = useState<DineInFeedPost[]>(FALLBACK_DINE_IN_POSTS);
   const [isFetched, setIsFetched] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
@@ -522,6 +561,19 @@ export const DineInVideoFeed: React.FC<DineInVideoFeedProps> = ({
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [addedItemMap, setAddedItemMap] = useState<Record<number, boolean>>({});
   const [containerHeight, setContainerHeight] = useState<number>(() => Dimensions.get('window').height);
+
+  // Sync refs for uninterrupted background revalidation
+  const postsRef = useRef<DineInFeedPost[]>(posts);
+  const isModalOpenRef = useRef<boolean>(isModalOpen);
+  const pendingPostsRef = useRef<DineInFeedPost[] | null>(null);
+
+  useEffect(() => {
+    postsRef.current = posts;
+  }, [posts]);
+
+  useEffect(() => {
+    isModalOpenRef.current = isModalOpen;
+  }, [isModalOpen]);
 
   const verticalFlatListRef = useRef<FlatList>(null);
 
@@ -540,40 +592,120 @@ export const DineInVideoFeed: React.FC<DineInVideoFeedProps> = ({
     }
   }).current;
 
-  const fetchPosts = useCallback(async () => {
+  const applyPostsUpdate = useCallback((newPosts: DineInFeedPost[]) => {
+    if (isModalOpenRef.current) {
+      // Buffer the update so video playback is never shifted or interrupted mid-view
+      pendingPostsRef.current = newPosts;
+    } else {
+      setPosts(newPosts);
+      pendingPostsRef.current = null;
+    }
+  }, []);
+
+  const silentSyncPosts = useCallback(async () => {
     try {
-      setLoading(true);
-      const res = await api.get('/dine-in-posts/');
-      const data = Array.isArray(res.data) ? res.data : (res.data?.results || []);
-      const activeList = data.filter((p: any) => p.is_active);
-      setPosts(activeList);
+      const res = await api.get('/dine-in-posts/', {
+        params: { _t: Date.now() },
+        headers: { 'Cache-Control': 'no-cache, no-store' },
+      });
+      const rawList = extractPostsList(res);
+      const activeList = rawList.filter((p: any) => p.is_active);
+
+      if (Array.isArray(rawList)) {
+        if (!areReelListsEqual(postsRef.current, activeList)) {
+          applyPostsUpdate(activeList);
+        }
+      }
+    } catch (err) {
+      if (__DEV__) console.log('[DineInVideoFeed] Silent sync error (suppressed):', (err as any)?.message || err);
+    }
+  }, [applyPostsUpdate]);
+
+  const fetchPosts = useCallback(async (isInitial = false) => {
+    try {
+      if (isInitial) setLoading(true);
+      const res = await api.get('/dine-in-posts/', {
+        params: { _t: Date.now() },
+        headers: { 'Cache-Control': 'no-cache, no-store' },
+      });
+      const rawList = extractPostsList(res);
+      const activeList = rawList.filter((p: any) => p.is_active);
+      if (Array.isArray(rawList)) {
+        if (!areReelListsEqual(postsRef.current, activeList)) {
+          applyPostsUpdate(activeList);
+        }
+      }
       setIsFetched(true);
     } catch (err) {
       if (__DEV__) console.log('[DineInVideoFeed] Error fetching reels:', (err as any)?.message || err);
       setIsFetched(true);
+      if (postsRef.current.length === 0) {
+        setPosts(FALLBACK_DINE_IN_POSTS);
+      }
     } finally {
-      setLoading(false);
+      if (isInitial) setLoading(false);
     }
-  }, []);
+  }, [applyPostsUpdate]);
 
   useEffect(() => {
-    fetchPosts();
+    fetchPosts(!isFetched);
   }, [fetchPosts, refreshTrigger]);
+
+  // Foreground Resume Listener: immediately revalidate when app becomes active
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextAppState: AppStateStatus) => {
+      if (nextAppState === 'active') {
+        silentSyncPosts();
+      }
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, [silentSyncPosts]);
+
+  // 25-second silent polling interval when Home tab is actively focused
+  useEffect(() => {
+    if (!isFocused) return;
+    const interval = setInterval(() => {
+      silentSyncPosts();
+    }, 25000);
+    return () => clearInterval(interval);
+  }, [isFocused, silentSyncPosts]);
 
   const handleOpenPlayer = (index: number) => {
     setActiveReelIndex(index);
     setIsModalOpen(true);
+    isModalOpenRef.current = true;
     StatusBar.setBarStyle('light-content', true);
   };
 
   const handleClosePlayer = () => {
     setIsModalOpen(false);
+    isModalOpenRef.current = false;
     StatusBar.setBarStyle('dark-content', true);
     if (Platform.OS === 'android') {
       StatusBar.setBackgroundColor(COLORS.light, true);
       StatusBar.setTranslucent(false);
     }
+    // Smoothly apply buffered posts if any changes occurred while watching
+    if (pendingPostsRef.current !== null) {
+      setPosts(pendingPostsRef.current);
+      pendingPostsRef.current = null;
+    }
   };
+
+  const handleExploreStorefront = useCallback((post: DineInFeedPost) => {
+    const slug = resolveBrandSlug(post);
+    setIsModalOpen(false);
+    isModalOpenRef.current = false;
+    if (pendingPostsRef.current !== null) {
+      setPosts(pendingPostsRef.current);
+      pendingPostsRef.current = null;
+    }
+    if (onSelectRestaurant) {
+      onSelectRestaurant(slug);
+    }
+  }, [onSelectRestaurant]);
 
   const handleAddToCart = useCallback((post: DineInFeedPost) => {
     const item = post.linked_item_details;
@@ -598,14 +730,6 @@ export const DineInVideoFeed: React.FC<DineInVideoFeedProps> = ({
     }, 2200);
   }, [dispatch]);
 
-  const handleExploreStorefront = useCallback((post: DineInFeedPost) => {
-    const slug = resolveBrandSlug(post);
-    setIsModalOpen(false);
-    if (onSelectRestaurant) {
-      onSelectRestaurant(slug);
-    }
-  }, [onSelectRestaurant]);
-
   const renderReelItem = useCallback(
     ({ item, index }: { item: DineInFeedPost; index: number }) => {
       const isWithinWindow = Math.abs(index - activeReelIndex) <= 1 && isModalOpen;
@@ -627,7 +751,7 @@ export const DineInVideoFeed: React.FC<DineInVideoFeedProps> = ({
     [activeReelIndex, isModalOpen, isMuted, addedItemMap, containerHeight, handleAddToCart, handleExploreStorefront]
   );
 
-  if (posts.length === 0) {
+  if (isFetched && posts.length === 0 && !loading) {
     return null;
   }
 

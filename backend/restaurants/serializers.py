@@ -301,9 +301,17 @@ class BranchRiderSerializer(serializers.ModelSerializer):
             return False
 
     def validate_phone(self, value):
+        import re
         cleaned = value.strip()
         if not cleaned:
             raise serializers.ValidationError("Phone number cannot be blank.")
+        compact = re.sub(r'[\s\-()]', '', cleaned)
+        is_pk_mobile = bool(re.match(r'^(\+92|92|0)3\d{9}$', compact))
+        is_pk_landline = bool(re.match(r'^(\+92|92|0)[1-9]\d{8,9}$', compact))
+        if not (is_pk_mobile or is_pk_landline):
+            raise serializers.ValidationError(
+                "Please enter a valid 11-digit Pakistani mobile number (e.g. 03001234567 or +923001234567)."
+            )
         return cleaned
 
 

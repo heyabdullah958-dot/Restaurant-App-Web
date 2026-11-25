@@ -20,7 +20,7 @@ import { fetchRestaurants } from '../store/restaurantSlice';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RootState, AppDispatch } from '../store';
-import { placeOrder, confirmCODPayment, createStripeIntent, createPayFastPayment } from '../store/orderSlice';
+import { placeOrder, confirmCODPayment } from '../store/orderSlice';
 import { clearCart, applyPromo, removePromo, clearPromoNotice, setUseLoyaltyPoints, setFulfillmentMode } from '../store/cartSlice';
 import { guestLogin, updateUserProfile, fetchUserProfile } from '../store/userSlice';
 import { COLORS, SPACING, SHADOWS, FONTS } from '../theme';
@@ -61,7 +61,12 @@ export default function CheckoutScreen() {
   const [address, setAddress] = useState(user?.addresses?.[0] || '');
   const [tableNumberInput, setTableNumberInput] = useState(tableNumber || '');
   const [instructions, setInstructions] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<'cod' | 'stripe' | 'payfast'>('cod');
+  const [paymentMethod, setPaymentMethod] = useState<'cod'>('cod');
+  const cartBranchId = cart.selectedBranchId;
+  const cartBranchIdRef = useRef<number | null>(cartBranchId);
+  React.useEffect(() => {
+    cartBranchIdRef.current = cartBranchId;
+  }, [cartBranchId]);
   
   // Guest / Customer details state
   const initialName = (user?.name && !user.name.startsWith('guest_')) 
@@ -99,9 +104,10 @@ export default function CheckoutScreen() {
   // Location Coordinates State
   const [customerCoords, setCustomerCoords] = useState<{ latitude: number; longitude: number } | null>(null);
 
-  // Loading state
+  // Loading state & submitted summary freeze (prevents $0 flash when cart clears)
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isSubmittingRef = useRef(false);
+  const [submittedSnapshot, setSubmittedSnapshot] = useState<{ total: number; loyaltyDiscount: number } | null>(null);
   const [isDetectingLocation, setIsDetectingLocation] = useState(false);
 
   // Custom Alert State
@@ -271,7 +277,7 @@ export default function CheckoutScreen() {
     api.get(`/restaurants/${restaurant.slug}/?branch_id=${selectedBranchId}`)
       .then((res: any) => {
         if (!isMounted) return;
-        const restData = res?.data?.data || res?.data || {};
+        const restData = res?.data?.data || res?.data || res || {};
         const categories = restData.categories || [];
         const allItems = categories.flatMap((c: any) => c.items || []);
         
@@ -314,7 +320,6 @@ export default function CheckoutScreen() {
       const inst = savedObj?.savedInstructions || routeParams?.savedInstructions;
       const branchId = savedObj?.savedBranchId || routeParams?.savedBranchId;
       const tableNum = savedObj?.savedTableNumber || routeParams?.savedTableNumber;
-      const payMethod = savedObj?.savedPaymentMethod || routeParams?.savedPaymentMethod;
       const sched = savedObj?.savedIsScheduled || routeParams?.savedIsScheduled;
       const sDate = savedObj?.savedSchedDate || routeParams?.savedSchedDate;
       const sTime = savedObj?.savedSchedTime || routeParams?.savedSchedTime;
@@ -334,7 +339,7 @@ export default function CheckoutScreen() {
       if (inst) setInstructions(inst);
       if (branchId) setSelectedBranchId(branchId);
       if (tableNum) setTableNumberInput(tableNum);
-      if (payMethod) setPaymentMethod(payMethod);
+      setPaymentMethod('cod');
       if (sched !== undefined && typeof sched === 'boolean') setIsScheduled(sched);
       if (sDate) setSchedDate(sDate);
       if (sTime) setSchedTime(sTime);
@@ -370,7 +375,14 @@ export default function CheckoutScreen() {
 
       if (initialBranches.length > 0) {
         setBranches(initialBranches);
-        setSelectedBranchId((prev) => prev && initialBranches.some((b: any) => b.id === prev) ? prev : initialBranches[0].id);
+        const preferredCartBranchId = cartBranchIdRef.current;
+        setSelectedBranchId((prev) => {
+          if (prev && initialBranches.some((b: any) => b.id === prev)) return prev;
+          if (preferredCartBranchId && initialBranches.some((b: any) => b.id === preferredCartBranchId)) {
+            return preferredCartBranchId;
+          }
+          return initialBranches[0].id;
+        });
         setIsLoadingBranches(false);
       } else {
         setIsLoadingBranches(true);
@@ -406,9 +418,14 @@ export default function CheckoutScreen() {
                 !b.name?.toLowerCase().endsWith('closed')
               );
               setBranches(activeOnly);
+              const preferredCartBranchId = cartBranchIdRef.current;
               setSelectedBranchId((prev) => {
                 const activePrev = activeOnly.find((b: any) => b.id === prev);
                 if (activePrev) return prev;
+                const activeCartBranch = preferredCartBranchId
+                  ? activeOnly.find((b: any) => b.id === preferredCartBranchId)
+                  : null;
+                if (activeCartBranch) return activeCartBranch.id;
                 return activeOnly.length > 0 ? activeOnly[0].id : null;
               });
             }
@@ -568,17 +585,15 @@ export default function CheckoutScreen() {
 
     setIsSubmitting(true);
     isSubmittingRef.current = true;
+    setSubmittedSnapshot({ total: finalTotal, loyaltyDiscount });
 
     // 2. Map cart items to payload
     const orderItems = items.map((item) => {
       const selected_options = [];
-      let notes = item.special_notes ? item.special_notes.trim() : '';
+      const notes = item.special_notes ? item.special_notes.trim() : '';
 
       if (item.selectedOptions && Array.isArray(item.selectedOptions)) {
         selected_options.push(...item.selectedOptions);
-        if (!notes) {
-          notes = item.selectedOptions.map((opt: any) => `${opt.name || 'Option'} (+Rs. ${opt.price_modifier || 0})`).join(', ');
-        }
       }
 
       return {
@@ -603,7 +618,9 @@ export default function CheckoutScreen() {
       const tbl = tableNumberInput.trim() || 'N/A';
       finalAddress = finalAddress || `Dine-In (Table #${tbl}) - ${selectedBranch?.name || 'In-House'}`;
     } else if (fulfillmentMode === 'TAKEAWAY' || (fulfillmentMode as string) === 'PICKUP') {
-      finalAddress = finalAddress || `Counter Pickup - ${selectedBranch?.name || 'Selected Outlet'}`;
+      finalAddress = selectedBranch
+        ? `${selectedBranch.name} Branch${selectedBranch.address ? ` — ${selectedBranch.address}` : ''}`
+        : 'Counter Pickup - Selected Outlet';
     }
 
     const orderData: any = {
@@ -650,6 +667,7 @@ export default function CheckoutScreen() {
             orderId: createdOrder.id,
             displayOrderId: createdOrder.display_order_id || (`#FS-${createdOrder.id}`),
             trackingToken: token || '',
+            orderType: orderData.order_type,
             status: createdOrder.status || 'received',
             createdAt: new Date().toISOString()
           }));
@@ -664,79 +682,57 @@ export default function CheckoutScreen() {
         try {
           if (effectiveName) await AsyncStorage.setItem('@foodsphere_guest_name', effectiveName);
           if (effectivePhone) await AsyncStorage.setItem('@foodsphere_guest_phone', effectivePhone);
-          if (address.trim()) await AsyncStorage.setItem('@foodsphere_guest_address', address.trim());
-
-          if (user?.id) {
-            await AsyncStorage.setItem(`user_address_${user.id}`, address.trim());
-          } else {
-            await AsyncStorage.setItem('guest_address', address.trim());
+          if (fulfillmentMode === 'DELIVERY' && address.trim()) {
+            await AsyncStorage.setItem('@foodsphere_guest_address', address.trim());
+            if (user?.id) {
+              await AsyncStorage.setItem(`user_address_${user.id}`, address.trim());
+            } else {
+              await AsyncStorage.setItem('guest_address', address.trim());
+            }
           }
-          dispatch(updateUserProfile({ name: effectiveName, phone: effectivePhone, addresses: [address.trim()] }));
+          dispatch(updateUserProfile({
+            name: effectiveName,
+            phone: effectivePhone,
+            ...(fulfillmentMode === 'DELIVERY' && address.trim() ? { addresses: [address.trim()] } : {}),
+          }));
         } catch (e) {
           if (__DEV__) console.error('Failed to save delivery address on checkout:', e);
         }
 
-        const branchName = createdOrder.branch_name || createdOrder.branch?.name;
+        const branchName = createdOrder.branch_name || createdOrder.branch?.name || selectedBranch?.name;
+        const branchAddress = createdOrder.branch_address || selectedBranch?.address;
+        const isPickupSubmitted = orderData.order_type === 'PICKUP' || orderData.order_type === 'TAKEAWAY';
 
-        // 5. Handle payments integration based on choice
-        if (paymentMethod === 'cod') {
-          const codResult = await dispatch(confirmCODPayment(orderId));
-          if (confirmCODPayment.fulfilled.match(codResult)) {
-            showAlert('Success', 'Order placed successfully! Cash on Delivery confirmed.', [
-              { text: 'OK', onPress: () => { dispatch(clearCart()); hideAlert(); navigation.replace('OrderConfirmation', { orderId: createdOrder.display_order_id || orderId, loyaltyPointsEarned, branchName }); } }
-            ]);
-          } else {
-            showAlert('COD Error', String(codResult.payload || 'Failed to confirm Cash on Delivery payment. Your order was placed — please contact support.'));
-            setIsSubmitting(false);
-            isSubmittingRef.current = false;
-            return;
-          }
-        } else if (paymentMethod === 'stripe') {
-          const stripeResult = await dispatch(createStripeIntent(orderId));
-          if (createStripeIntent.fulfilled.match(stripeResult)) {
-            const checkoutUrl = stripeResult.payload.checkout_url;
-            if (checkoutUrl) {
-              showAlert(
-                'Redirecting to Stripe',
-                'We are opening Stripe secure checkout to complete the payment.',
-                [{ text: 'OK', onPress: () => { dispatch(clearCart()); hideAlert(); Linking.openURL(checkoutUrl); navigation.replace('Orders'); } }]
-              );
-            } else {
-              showAlert('Payment Error', 'Failed to retrieve Stripe checkout URL.');
-              setIsSubmitting(false);
-              isSubmittingRef.current = false;
-              return;
-            }
-          } else {
-            const errMsg = stripeResult.payload || 'Failed to initialize Stripe payment';
-            showAlert('Payment Error', String(errMsg));
-            setIsSubmitting(false);
-            isSubmittingRef.current = false;
-            return;
-          }
-        } else if (paymentMethod === 'payfast') {
-          const payFastResult = await dispatch(createPayFastPayment(orderId));
-          if (createPayFastPayment.fulfilled.match(payFastResult)) {
-            const redirectUrl = payFastResult.payload.redirect_url;
-            if (redirectUrl) {
-              showAlert(
-                'Redirecting to PayFast',
-                'Redirecting you to PayFast secure portal to complete your payment.',
-                [{ text: 'OK', onPress: () => { dispatch(clearCart()); hideAlert(); Linking.openURL(redirectUrl); navigation.replace('Orders'); } }]
-              );
-            } else {
-              showAlert('Payment Error', 'Failed to retrieve PayFast checkout URL.');
-              setIsSubmitting(false);
-              isSubmittingRef.current = false;
-              return;
-            }
-          } else {
-            const errMsg = payFastResult.payload || 'Failed to initialize PayFast payment';
-            showAlert('Payment Error', String(errMsg));
-            setIsSubmitting(false);
-            isSubmittingRef.current = false;
-            return;
-          }
+        // 5. Cash on Delivery (COD) confirmation
+        const codResult = await dispatch(confirmCODPayment(orderId));
+        if (confirmCODPayment.fulfilled.match(codResult)) {
+          const confirmMsg = isPickupSubmitted
+            ? 'Order placed successfully! Cash at Counter confirmed for pickup.'
+            : 'Order placed successfully! Cash on Delivery confirmed.';
+          showAlert('Success', confirmMsg, [
+            {
+              text: 'OK',
+              onPress: () => {
+                dispatch(clearCart());
+                hideAlert();
+                navigation.replace('OrderConfirmation', {
+                  orderId: createdOrder.id,
+                  displayOrderId: createdOrder.display_order_id,
+                  loyaltyPointsEarned,
+                  branchName,
+                  branchAddress,
+                  orderType: orderData.order_type,
+                  trackingToken: token,
+                });
+              },
+            },
+          ]);
+        } else {
+          showAlert('COD Error', String(codResult.payload || 'Failed to confirm Cash on Delivery payment. Your order was placed — please contact support.'));
+          setIsSubmitting(false);
+          isSubmittingRef.current = false;
+          setSubmittedSnapshot(null);
+          return;
         }
 
         setIsSubmitting(false);
@@ -744,6 +740,7 @@ export default function CheckoutScreen() {
       } else {
         setIsSubmitting(false);
         isSubmittingRef.current = false;
+        setSubmittedSnapshot(null);
         const rawPayload = resultAction.payload;
         const formatCheckoutError = (payload: any): string => {
           if (!payload) return 'Failed to place order. Please try again.';
@@ -770,6 +767,7 @@ export default function CheckoutScreen() {
     } catch (err: any) {
       setIsSubmitting(false);
       isSubmittingRef.current = false;
+      setSubmittedSnapshot(null);
       showAlert('Checkout Error', err.message || 'Something went wrong.');
     }
   };
@@ -835,8 +833,8 @@ export default function CheckoutScreen() {
           {/* Delivery Details */}
           {/* Delivery Details */}
           <View style={styles.sectionCard}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-              <Text style={styles.sectionTitle}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, borderBottomWidth: 1, borderBottomColor: COLORS.lightGray, paddingBottom: SPACING.sm }}>
+              <Text style={[styles.sectionTitle, { borderBottomWidth: 0, marginBottom: 0, paddingBottom: 0 }]}>
                 {fulfillmentMode === 'DELIVERY' ? 'Delivery Details' : 'Pickup & Contact Details'}
               </Text>
             </View>
@@ -928,7 +926,7 @@ export default function CheckoutScreen() {
                       onChangeText={setAddress}
                     />
                     <Text style={styles.addressHintText}>
-                      💡 Exact address likho — rider ko dhundne mein asaani hogi
+                      💡 Include house/building number, street, and nearby landmark for faster delivery.
                     </Text>
                     
                     <TouchableOpacity activeOpacity={0.8}
@@ -962,10 +960,22 @@ export default function CheckoutScreen() {
 
 
 
-            <Text style={styles.fieldLabel}>Delivery Instructions (Optional)</Text>
+            <Text style={styles.fieldLabel}>
+              {(fulfillmentMode === 'TAKEAWAY' || (fulfillmentMode as string) === 'PICKUP')
+                ? 'Pickup Notes (Optional)'
+                : fulfillmentMode === 'DINE_IN'
+                ? 'Kitchen Notes (Optional)'
+                : 'Delivery Instructions (Optional)'}
+            </Text>
             <TextInput
               style={[styles.input, styles.textArea]}
-              placeholder="e.g. Ring the bell, leave at the gate, call upon arrival"
+              placeholder={
+                (fulfillmentMode === 'TAKEAWAY' || (fulfillmentMode as string) === 'PICKUP')
+                  ? 'e.g. Extra napkins, cutlery, arriving in 15 mins'
+                  : fulfillmentMode === 'DINE_IN'
+                  ? 'e.g. Serve starters first, less spicy'
+                  : 'e.g. Ring the bell, leave at the gate, call upon arrival'
+              }
               placeholderTextColor={COLORS.gray}
               multiline
               numberOfLines={2}
@@ -976,15 +986,19 @@ export default function CheckoutScreen() {
 
           {/* Preferred Branch Selection */}
           <View style={styles.sectionCard}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-              <Text style={styles.sectionTitle}>Select Fulfill Branch</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, borderBottomWidth: 1, borderBottomColor: COLORS.lightGray, paddingBottom: SPACING.sm }}>
+              <Text style={[styles.sectionTitle, { borderBottomWidth: 0, marginBottom: 0, paddingBottom: 0 }]}>Select Branch</Text>
               <View style={styles.badgeAuto}>
                 <Ionicons name="location" size={12} color={COLORS.primary} />
-                <Text style={styles.badgeAutoText}>Select Branch</Text>
+                <Text style={styles.badgeAutoText}>Choose Outlet</Text>
               </View>
             </View>
             <Text style={styles.branchSubText}>
-              Choose the exact branch that will prepare and deliver your order:
+              {(fulfillmentMode === 'TAKEAWAY' || (fulfillmentMode as string) === 'PICKUP')
+                ? 'Choose the outlet where you will pick up your order:'
+                : fulfillmentMode === 'DINE_IN'
+                ? 'Choose the branch where you are dining:'
+                : 'Choose the branch that will prepare and deliver your order:'}
             </Text>
 
             {/* Specific Active Operational Branches */}
@@ -1078,66 +1092,32 @@ export default function CheckoutScreen() {
             <TouchableOpacity activeOpacity={0.75}
               style={[
                 styles.paymentOption,
-                paymentMethod === 'cod' && styles.paymentOptionSelected,
+                styles.paymentOptionSelected,
               ]}
               onPress={() => setPaymentMethod('cod')}
             >
               <Ionicons
                 name="cash-outline"
                 size={24}
-                color={paymentMethod === 'cod' ? COLORS.primary : COLORS.gray}
+                color={COLORS.primary}
               />
               <View style={styles.paymentOptionDetails}>
-                <Text style={styles.paymentOptionTitle}>Cash on Delivery (COD)</Text>
-                <Text style={styles.paymentOptionDesc}>Pay when order is delivered</Text>
+                <Text style={styles.paymentOptionTitle}>
+                  {(fulfillmentMode === 'TAKEAWAY' || (fulfillmentMode as string) === 'PICKUP')
+                    ? 'Cash at Counter (Pay on Pickup)'
+                    : fulfillmentMode === 'DINE_IN'
+                    ? 'Pay at Table / Counter'
+                    : 'Cash on Delivery (COD)'}
+                </Text>
+                <Text style={styles.paymentOptionDesc}>
+                  {(fulfillmentMode === 'TAKEAWAY' || (fulfillmentMode as string) === 'PICKUP')
+                    ? 'Pay cash directly at the branch counter when collecting your order'
+                    : fulfillmentMode === 'DINE_IN'
+                    ? 'Pay directly at the restaurant counter or table'
+                    : 'Pay cash directly when your order arrives'}
+                </Text>
               </View>
-              {paymentMethod === 'cod' && (
-                <Ionicons name="checkmark-circle" size={24} color={COLORS.primary} />
-              )}
-            </TouchableOpacity>
-
-            {/* Stripe option */}
-            <TouchableOpacity activeOpacity={0.75}
-              style={[
-                styles.paymentOption,
-                paymentMethod === 'stripe' && styles.paymentOptionSelected,
-              ]}
-              onPress={() => setPaymentMethod('stripe')}
-            >
-              <Ionicons
-                name="card-outline"
-                size={24}
-                color={paymentMethod === 'stripe' ? COLORS.primary : COLORS.gray}
-              />
-              <View style={styles.paymentOptionDetails}>
-                <Text style={styles.paymentOptionTitle}>Stripe Credit/Debit Card</Text>
-                <Text style={styles.paymentOptionDesc}>Supports Visa, Mastercard, etc.</Text>
-              </View>
-              {paymentMethod === 'stripe' && (
-                <Ionicons name="checkmark-circle" size={24} color={COLORS.primary} />
-              )}
-            </TouchableOpacity>
-
-            {/* PayFast option */}
-            <TouchableOpacity activeOpacity={0.75}
-              style={[
-                styles.paymentOption,
-                paymentMethod === 'payfast' && styles.paymentOptionSelected,
-              ]}
-              onPress={() => setPaymentMethod('payfast')}
-            >
-              <Ionicons
-                name="wallet-outline"
-                size={24}
-                color={paymentMethod === 'payfast' ? COLORS.primary : COLORS.gray}
-              />
-              <View style={styles.paymentOptionDetails}>
-                <Text style={styles.paymentOptionTitle}>PayFast Wallet / Bank</Text>
-                <Text style={styles.paymentOptionDesc}>Local Pakistani online payments</Text>
-              </View>
-              {paymentMethod === 'payfast' && (
-                <Ionicons name="checkmark-circle" size={24} color={COLORS.primary} />
-              )}
+              <Ionicons name="checkmark-circle" size={24} color={COLORS.primary} />
             </TouchableOpacity>
           </View>
 
@@ -1186,8 +1166,16 @@ export default function CheckoutScreen() {
             </View>
 
             <View style={styles.priceRow}>
-              <Text style={styles.priceLabel}>Delivery Fee</Text>
-              <Text style={styles.priceValue}>Rs. {deliveryFee.toFixed(2)}</Text>
+              <Text style={styles.priceLabel}>
+                {(fulfillmentMode === 'TAKEAWAY' || (fulfillmentMode as string) === 'PICKUP')
+                  ? 'Pickup Fee'
+                  : fulfillmentMode === 'DINE_IN'
+                  ? 'Service Fee'
+                  : 'Delivery Fee'}
+              </Text>
+              <Text style={[styles.priceValue, deliveryFee === 0 && { color: '#10B981', fontWeight: '700' }]}>
+                {deliveryFee === 0 ? 'Free (Rs. 0)' : `Rs. ${deliveryFee.toFixed(2)}`}
+              </Text>
             </View>
 
             {appliedPromo && (
@@ -1201,13 +1189,13 @@ export default function CheckoutScreen() {
               </View>
             )}
 
-            {useLoyaltyPoints && loyaltyDiscount > 0 && (
+            {(submittedSnapshot ? submittedSnapshot.loyaltyDiscount > 0 : (useLoyaltyPoints && loyaltyDiscount > 0)) && (
               <View style={styles.priceRow}>
                 <Text style={[styles.priceLabel, { color: COLORS.success, fontWeight: '600' }]}>
-                  Loyalty Discount ({loyaltyDiscount} pts)
+                  Loyalty Discount ({submittedSnapshot ? submittedSnapshot.loyaltyDiscount : loyaltyDiscount} pts)
                 </Text>
                 <Text style={[styles.priceValue, { color: COLORS.success, fontWeight: 'bold' }]}>
-                  -Rs. {loyaltyDiscount.toFixed(2)}
+                  -Rs. {(submittedSnapshot ? submittedSnapshot.loyaltyDiscount : loyaltyDiscount).toFixed(2)}
                 </Text>
               </View>
             )}
@@ -1216,7 +1204,7 @@ export default function CheckoutScreen() {
 
             <View style={styles.priceRow}>
               <Text style={styles.totalLabel}>Total</Text>
-              <Text style={styles.totalValue}>Rs. {finalTotal.toFixed(2)}</Text>
+              <Text style={styles.totalValue}>Rs. {(submittedSnapshot ? submittedSnapshot.total : finalTotal).toFixed(2)}</Text>
             </View>
 
             {/* Loyalty points notification */}
@@ -1278,12 +1266,12 @@ export default function CheckoutScreen() {
           <TouchableOpacity activeOpacity={0.9}
             style={[
               styles.placeOrderBtn,
-              (isSubmitting || areAllBranchesClosed || distanceInfo?.isOutOfRadius || unavailableItems.length > 0) && styles.placeOrderBtnDisabled
+              (isSubmitting || Boolean(submittedSnapshot) || areAllBranchesClosed || distanceInfo?.isOutOfRadius || unavailableItems.length > 0) && styles.placeOrderBtnDisabled
             ]}
             onPress={handlePlaceOrder}
-            disabled={isSubmitting || areAllBranchesClosed || Boolean(distanceInfo?.isOutOfRadius) || unavailableItems.length > 0}
+            disabled={isSubmitting || Boolean(submittedSnapshot) || areAllBranchesClosed || Boolean(distanceInfo?.isOutOfRadius) || unavailableItems.length > 0}
           >
-            {isSubmitting ? (
+            {(isSubmitting || Boolean(submittedSnapshot)) ? (
               <ActivityIndicator color={COLORS.white} />
             ) : (
               <>
@@ -1294,7 +1282,7 @@ export default function CheckoutScreen() {
                     ? 'Item Sold Out at Branch'
                     : distanceInfo?.isOutOfRadius
                     ? 'Outside Delivery Radius'
-                    : `Place Order (Rs. ${finalTotal.toFixed(2)})`}
+                    : `Place Order (Rs. ${(submittedSnapshot ? submittedSnapshot.total : finalTotal).toFixed(2)})`}
                 </Text>
                 <Ionicons name={areAllBranchesClosed || distanceInfo?.isOutOfRadius || unavailableItems.length > 0 ? "lock-closed-outline" : "checkbox-outline"} size={20} color={COLORS.white} />
               </>

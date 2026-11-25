@@ -4,6 +4,7 @@ import {
   View,
   Text,
   FlatList,
+  ScrollView,
   TouchableOpacity,
   ActivityIndicator,
   RefreshControl,
@@ -15,6 +16,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useNavigation } from '@react-navigation/native';
+import { useDispatch } from 'react-redux';
+import { AppDispatch } from '../store';
+import { setFulfillmentMode } from '../store/cartSlice';
 import { COLORS, FONTS, SPACING, SHADOWS } from '../theme';
 import api from '../services/api';
 
@@ -49,7 +53,7 @@ interface FlashDealItem {
   is_active: boolean;
   is_currently_active?: boolean;
   is_dine_in_only?: boolean;
-  order_mode?: 'ALL' | 'DELIVERY' | 'DINE_IN';
+  order_mode?: 'ALL' | 'DELIVERY' | 'PICKUP' | 'TAKEAWAY' | 'DINE_IN';
   item_scope_type?: 'ENTIRE_MENU' | 'CATEGORY' | 'SPECIFIC_ITEMS';
   discount_display_text?: string;
 }
@@ -58,7 +62,7 @@ interface FlashDealItem {
 const BRAND_DATA: Record<string, { name: string; slug: string; emoji: string; colors: readonly [string, string, ...string[]] }> = {
   'jushhpk': { name: 'Jush PK', slug: 'jushhpk', emoji: '🍔', colors: ['#1A0A00', '#D2691E'] },
   'tandooristoppk': { name: 'Tandoori Stop', slug: 'tandooristoppk', emoji: '🍗🔥', colors: ['#FF9900', '#E65100'] },
-  'getafomo': { name: 'Get A Fomo', slug: 'getafomo', emoji: '☕🍰', colors: ['#E0C3FC', '#8EC5FC'] },
+  'getafomo': { name: 'Fomo', slug: 'getafomo', emoji: '☕🍰', colors: ['#E0C3FC', '#8EC5FC'] },
   'seenbanao': { name: 'Seen Banao', slug: 'seenbanao', emoji: '🔥', colors: ['#3E1F00', '#FF5722'] },
   'dineatblue': { name: 'Dine At Blue', slug: 'dineatblue', emoji: '🐟', colors: ['#001529', '#0055A4'] },
   'sandmelts': { name: 'Sand Melts', slug: 'sandmelts', emoji: '🥪', colors: ['#FF6B00', '#FF3CAC'] },
@@ -98,19 +102,19 @@ const parseDateSafe = (dateStr?: string | null): number => {
 const resolveBrandInfo = (deal: FlashDealItem) => {
   if (typeof deal.restaurant === 'object' && deal.restaurant?.slug) {
     const key = deal.restaurant.slug.toLowerCase().replace(/\s+/g, '');
-    return BRAND_DATA[key] || { name: deal.restaurant.name || 'FoodSphere', slug: deal.restaurant.slug, emoji: '🍽️', colors: ['#e11d48', '#f43f5e'] };
+    return BRAND_DATA[key] || { name: deal.restaurant.name || 'GetFood', slug: deal.restaurant.slug, emoji: '🍽️', colors: ['#e11d48', '#f43f5e'] };
   }
   if (typeof deal.restaurant === 'number' && ID_TO_SLUG[deal.restaurant]) {
     const key = ID_TO_SLUG[deal.restaurant];
-    return BRAND_DATA[key] || { name: 'FoodSphere', slug: key, emoji: '🍽️', colors: ['#e11d48', '#f43f5e'] };
+    return BRAND_DATA[key] || { name: 'GetFood', slug: key, emoji: '🍽️', colors: ['#e11d48', '#f43f5e'] };
   }
   if (deal.restaurant_id && ID_TO_SLUG[deal.restaurant_id]) {
     const key = ID_TO_SLUG[deal.restaurant_id];
-    return BRAND_DATA[key] || { name: deal.restaurant_name || 'FoodSphere', slug: key, emoji: '🍽️', colors: ['#e11d48', '#f43f5e'] };
+    return BRAND_DATA[key] || { name: deal.restaurant_name || 'GetFood', slug: key, emoji: '🍽️', colors: ['#e11d48', '#f43f5e'] };
   }
   if (deal.restaurant_slug) {
     const key = deal.restaurant_slug.toLowerCase().replace(/\s+/g, '');
-    return BRAND_DATA[key] || { name: deal.restaurant_name || 'FoodSphere', slug: deal.restaurant_slug, emoji: '🍽️', colors: ['#e11d48', '#f43f5e'] };
+    return BRAND_DATA[key] || { name: deal.restaurant_name || 'GetFood', slug: deal.restaurant_slug, emoji: '🍽️', colors: ['#e11d48', '#f43f5e'] };
   }
   // Default to Jush PK or Tandoori Stop
   if (deal.title?.toLowerCase().includes('burger')) return BRAND_DATA['jushhpk'];
@@ -155,12 +159,53 @@ const useCountdown = (targetDateStr?: string | null) => {
   return timeLeft;
 };
 
+const normalizeDealOrderMode = (deal: FlashDealItem): 'ALL' | 'DELIVERY' | 'PICKUP' | 'DINE_IN' => {
+  const mode = String(deal.order_mode || '').toUpperCase();
+  if (mode === 'PICKUP' || mode === 'TAKEAWAY') return 'PICKUP';
+  if (mode === 'DINE_IN' || (!mode && deal.is_dine_in_only)) return 'DINE_IN';
+  if (mode === 'DELIVERY') return 'DELIVERY';
+  return 'ALL';
+};
+
 const DealCard = React.memo(({ deal, onClaim }: { deal: FlashDealItem; onClaim: (deal: FlashDealItem) => void }) => {
   const brand = useMemo(() => resolveBrandInfo(deal), [deal]);
   const countdown = useCountdown(deal.window_ends_at || deal.end_time);
 
-  const isDineIn = deal.order_mode === 'DINE_IN' || deal.is_dine_in_only;
+  const dealMode = normalizeDealOrderMode(deal);
   const isRecurring = deal.timing_type === 'RECURRING_DAILY';
+
+  const modeBadge = useMemo(() => {
+    switch (dealMode) {
+      case 'DINE_IN':
+        return {
+          icon: 'restaurant-outline' as const,
+          color: '#7c3aed',
+          style: styles.dineInTag,
+          label: '🍽️ Dine-In Only',
+        };
+      case 'PICKUP':
+        return {
+          icon: 'bag-handle-outline' as const,
+          color: '#c2410c',
+          style: styles.pickupTag,
+          label: '🛍️ Pickup / Takeaway Only',
+        };
+      case 'DELIVERY':
+        return {
+          icon: 'bicycle-outline' as const,
+          color: '#2563eb',
+          style: styles.deliveryTag,
+          label: '🛵 Delivery Only',
+        };
+      default:
+        return {
+          icon: 'flash-outline' as const,
+          color: '#047857',
+          style: styles.allModesTag,
+          label: '⚡ All Order Modes',
+        };
+    }
+  }, [dealMode]);
 
   const discountText = useMemo(() => {
     if (deal.discount_display_text) return deal.discount_display_text;
@@ -273,14 +318,14 @@ const DealCard = React.memo(({ deal, onClaim }: { deal: FlashDealItem; onClaim: 
             <Text style={styles.detailTagText}>{minOrderText}</Text>
           </View>
 
-          <View style={[styles.detailTag, isDineIn ? styles.dineInTag : styles.deliveryTag]}>
+          <View style={[styles.detailTag, modeBadge.style]}>
             <Ionicons
-              name={isDineIn ? 'restaurant-outline' : 'bicycle-outline'}
+              name={modeBadge.icon}
               size={13}
-              color={isDineIn ? '#7c3aed' : '#2563eb'}
+              color={modeBadge.color}
             />
-            <Text style={[styles.detailTagText, { color: isDineIn ? '#7c3aed' : '#2563eb', fontWeight: '700' }]}>
-              {isDineIn ? '🍽️ Dine-In Only' : '🛵 Delivery & Takeaway'}
+            <Text style={[styles.detailTagText, { color: modeBadge.color, fontWeight: '700' }]}>
+              {modeBadge.label}
             </Text>
           </View>
         </View>
@@ -318,11 +363,12 @@ const extractDealsList = (res: any): FlashDealItem[] => {
 
 export default function FlashDealsScreen() {
   const navigation = useNavigation<any>();
+  const dispatch = useDispatch<AppDispatch>();
 
   const [deals, setDeals] = useState<FlashDealItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [activeFilter, setActiveFilter] = useState<'ALL' | 'DELIVERY' | 'DINE_IN'>('ALL');
+  const [activeFilter, setActiveFilter] = useState<'ALL' | 'DELIVERY' | 'PICKUP' | 'DINE_IN'>('ALL');
 
   const fetchDeals = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -367,19 +413,26 @@ export default function FlashDealsScreen() {
   }, [fetchDeals]);
 
   const filteredDeals = useMemo(() => {
-    if (activeFilter === 'DELIVERY') {
-      return deals.filter(d => !d.is_dine_in_only);
-    }
-    if (activeFilter === 'DINE_IN') {
-      return deals.filter(d => d.is_dine_in_only);
-    }
-    return deals;
+    if (activeFilter === 'ALL') return deals;
+    return deals.filter(d => {
+      const mode = normalizeDealOrderMode(d);
+      return mode === activeFilter || mode === 'ALL';
+    });
   }, [deals, activeFilter]);
 
   const handleClaim = useCallback((deal: FlashDealItem) => {
     const brand = resolveBrandInfo(deal);
     const discountVal = Number(deal.discount_value || deal.discount_percentage || 20);
     const discountType = deal.deal_type === 'flat' ? 'fixed' : 'percentage';
+    const dealMode = normalizeDealOrderMode(deal);
+
+    if (dealMode === 'PICKUP') {
+      dispatch(setFulfillmentMode('TAKEAWAY'));
+    } else if (dealMode === 'DINE_IN') {
+      dispatch(setFulfillmentMode('DINE_IN'));
+    } else if (dealMode === 'DELIVERY') {
+      dispatch(setFulfillmentMode('DELIVERY'));
+    }
 
     // Navigate cleanly to restaurant screen with flash deal highlight
     navigation.navigate('Restaurant', {
@@ -391,7 +444,7 @@ export default function FlashDealsScreen() {
         type: discountType,
       }
     });
-  }, [navigation]);
+  }, [dispatch, navigation]);
 
   return (
     <SafeAreaView style={styles.screen} edges={['top']}>
@@ -423,7 +476,11 @@ export default function FlashDealsScreen() {
         </View>
 
         {/* Filter Pills */}
-        <View style={styles.filterRow}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filterRow}
+        >
           <TouchableOpacity
             style={[styles.filterPill, activeFilter === 'ALL' && styles.filterPillActive]}
             onPress={() => setActiveFilter('ALL')}
@@ -443,6 +500,15 @@ export default function FlashDealsScreen() {
           </TouchableOpacity>
 
           <TouchableOpacity
+            style={[styles.filterPill, activeFilter === 'PICKUP' && styles.filterPillActive]}
+            onPress={() => setActiveFilter('PICKUP')}
+          >
+            <Text style={[styles.filterPillText, activeFilter === 'PICKUP' && styles.filterPillTextActive]}>
+              🛍️ Pickup
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
             style={[styles.filterPill, activeFilter === 'DINE_IN' && styles.filterPillActive]}
             onPress={() => setActiveFilter('DINE_IN')}
           >
@@ -450,7 +516,7 @@ export default function FlashDealsScreen() {
               🍽️ Dine-In
             </Text>
           </TouchableOpacity>
-        </View>
+        </ScrollView>
       </LinearGradient>
 
       {/* Content */}
@@ -543,6 +609,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
     marginTop: 6,
+    paddingRight: SPACING.sm,
   },
   filterPill: {
     paddingHorizontal: 12,
@@ -712,8 +779,14 @@ const styles = StyleSheet.create({
   dineInTag: {
     backgroundColor: '#F5F3FF',
   },
+  pickupTag: {
+    backgroundColor: '#FFEDD5',
+  },
   deliveryTag: {
     backgroundColor: '#EFF6FF',
+  },
+  allModesTag: {
+    backgroundColor: '#ECFDF5',
   },
   claimButton: {
     borderRadius: 10,

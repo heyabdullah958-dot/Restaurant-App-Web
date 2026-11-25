@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView, SafeAreaView, StatusBar, Alert, Platform } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView, StatusBar, Alert } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -39,6 +40,7 @@ interface TabBarIconProps {
   color: string;
   size?: number;
   activeBg?: string;
+  activeIconColor?: string;
 }
 
 const TabBarIcon: React.FC<TabBarIconProps> = ({
@@ -46,41 +48,45 @@ const TabBarIcon: React.FC<TabBarIconProps> = ({
   focusedName,
   focused,
   color,
-  size = 22,
+  size = 20,
   activeBg,
+  activeIconColor,
 }) => {
   const iconName = focused ? (focusedName || name) : name;
-
-  if (activeBg && focused) {
-    return (
-      <View style={[styles.tabIconPill, { backgroundColor: activeBg }]}>
-        <Ionicons name={iconName} size={size} color={color} />
-      </View>
-    );
-  }
+  const resolvedColor = focused && activeIconColor ? activeIconColor : color;
 
   return (
-    <View style={styles.tabIconWrapper}>
-      <Ionicons name={iconName} size={size} color={color} />
+    <View
+      style={[
+        styles.tabIconWrapper,
+        focused && activeBg ? [styles.tabIconPill, { backgroundColor: activeBg }] : null,
+      ]}
+    >
+      <Ionicons
+        name={iconName}
+        size={size}
+        color={resolvedColor}
+        style={{ textAlign: 'center', includeFontPadding: false }}
+      />
     </View>
   );
 };
 
 // ─── Super Admin "More" Screen ───────────────────────────────────────────────
 
+export const SUPER_MORE_ITEMS = [
+  { title: 'Tenant Registry', route: 'TenantManagement', description: 'Manage restaurant brands, branches & menus', icon: '🏢', accentBg: 'rgba(6, 182, 212, 0.15)', accentColor: '#06B6D4' },
+  { title: 'Customer CRM', route: 'CustomerManagement', description: 'User accounts, loyalty points & order history', icon: '👥', accentBg: 'rgba(139, 92, 246, 0.15)', accentColor: '#8B5CF6' },
+  { title: 'Manager Accounts', route: 'ManagerManagement', description: 'Branch manager logins & password controls', icon: '🔐', accentBg: 'rgba(245, 158, 11, 0.15)', accentColor: '#F59E0B' },
+  { title: 'Notifications', route: 'NotificationCenter', description: 'FCM push broadcasts & targeted alerts', icon: '🔔', accentBg: 'rgba(59, 130, 246, 0.15)', accentColor: '#3B82F6' },
+  { title: 'Promo Codes', route: 'PromoManagement', description: 'Discount vouchers & usage limits', icon: '🎟️', accentBg: 'rgba(236, 72, 153, 0.15)', accentColor: '#EC4899' },
+  { title: 'Flash Deals', route: 'FlashDealManagement', description: 'Time-limited promotional discounts', icon: '⚡', accentBg: 'rgba(239, 68, 68, 0.15)', accentColor: '#EF4444' },
+  { title: 'Dine-In Reels', route: 'DineInPostManagement', description: 'Video highlights & sizzle reels for Dine-In feed', icon: '🎬', accentBg: 'rgba(239, 68, 68, 0.15)', accentColor: '#EF4444' },
+];
+
 const SuperAdminMoreMain = ({ navigation }: any) => {
   const dispatch = useAppDispatch();
   const { user } = useAppSelector((state) => state.auth);
-
-  const moreItems = [
-    { title: 'Tenant Registry', route: 'TenantManagement', description: 'Manage restaurant brands, branches & menus', icon: '🏢', accentBg: 'rgba(6, 182, 212, 0.15)', accentColor: '#06B6D4' },
-    { title: 'Customer CRM', route: 'CustomerManagement', description: 'User accounts, loyalty points & order history', icon: '👥', accentBg: 'rgba(139, 92, 246, 0.15)', accentColor: '#8B5CF6' },
-    { title: 'Manager Accounts', route: 'ManagerManagement', description: 'Branch manager logins & password controls', icon: '🔐', accentBg: 'rgba(245, 158, 11, 0.15)', accentColor: '#F59E0B' },
-    { title: 'Notifications', route: 'NotificationCenter', description: 'FCM push broadcasts & targeted alerts', icon: '🔔', accentBg: 'rgba(59, 130, 246, 0.15)', accentColor: '#3B82F6' },
-    { title: 'Promo Codes', route: 'PromoManagement', description: 'Discount vouchers & usage limits', icon: '🎟️', accentBg: 'rgba(236, 72, 153, 0.15)', accentColor: '#EC4899' },
-    { title: 'Flash Deals', route: 'FlashDealManagement', description: 'Time-limited promotional discounts', icon: '⚡', accentBg: 'rgba(239, 68, 68, 0.15)', accentColor: '#EF4444' },
-    { title: 'Dine-In Reels', route: 'DineInPostManagement', description: 'Video highlights & sizzle reels for Dine-In feed', icon: '🎬', accentBg: 'rgba(239, 68, 68, 0.15)', accentColor: '#EF4444' },
-  ];
 
   const handleLogout = () => {
     Alert.alert(
@@ -98,7 +104,7 @@ const SuperAdminMoreMain = ({ navigation }: any) => {
   };
 
   return (
-    <SafeAreaView style={styles.moreContainer}>
+    <SafeAreaView style={styles.moreContainer} edges={['top', 'left', 'right']}>
       <StatusBar barStyle="light-content" backgroundColor={COLORS.superAdmin.bg} />
       <ScrollView contentContainerStyle={styles.moreContent}>
         <View style={styles.userHeader}>
@@ -106,8 +112,8 @@ const SuperAdminMoreMain = ({ navigation }: any) => {
           <Text style={styles.userRole}>Super Admin HQ Access</Text>
         </View>
 
-        <Text style={styles.sectionTitle}>Additional Views</Text>
-        {moreItems.map((item) => (
+        <Text style={styles.sectionTitle}>Additional Views ({SUPER_MORE_ITEMS.length})</Text>
+        {SUPER_MORE_ITEMS.map((item) => (
           <TouchableOpacity
             key={item.route}
             style={styles.moreCard}
@@ -140,16 +146,18 @@ const SuperAdminMoreMain = ({ navigation }: any) => {
 const SuperAdminMoreStackNavigator = () => (
   <SuperMoreStack.Navigator
     screenOptions={{
-      headerShown: false,
+      headerShown: true,
       headerStyle: { backgroundColor: COLORS.superAdmin.bg },
       headerTintColor: COLORS.superAdmin.text,
-      headerTitleStyle: { fontWeight: 'bold' },
+      headerTitleStyle: { fontWeight: '700', color: COLORS.superAdmin.text },
+      headerShadowVisible: false,
+      headerBackTitle: 'Back',
     }}
   >
     <SuperMoreStack.Screen
       name="SuperMoreMain"
       component={SuperAdminMoreMain}
-      options={{ title: 'HQ Settings & Tools' }}
+      options={{ headerShown: false, title: 'HQ Settings & Tools' }}
     />
     <SuperMoreStack.Screen
       name="TenantManagement"
@@ -159,7 +167,7 @@ const SuperAdminMoreStackNavigator = () => (
     <SuperMoreStack.Screen
       name="CustomerManagement"
       component={CustomerManagementScreen}
-      options={{ title: 'Customers' }}
+      options={{ title: 'Customer CRM' }}
     />
     <SuperMoreStack.Screen
       name="ManagerManagement"
@@ -169,7 +177,7 @@ const SuperAdminMoreStackNavigator = () => (
     <SuperMoreStack.Screen
       name="NotificationCenter"
       component={NotificationCenterScreen}
-      options={{ title: 'Notifications' }}
+      options={{ title: 'FCM Push Center' }}
     />
     <SuperMoreStack.Screen
       name="PromoManagement"
@@ -189,90 +197,127 @@ const SuperAdminMoreStackNavigator = () => (
   </SuperMoreStack.Navigator>
 );
 
-// ─── Super Admin Tab Navigator (9 views total via 4 tabs) ───────────────────
+// ─── Super Admin Tab Navigator (5 tabs: HQ Home | Orders | Menu | Riders | More) ───
 
-const SuperAdminTabNavigator = () => (
-  <SuperTab.Navigator
-    screenOptions={{
-      headerStyle: { backgroundColor: COLORS.superAdmin.bg },
-      headerTintColor: COLORS.superAdmin.text,
-      tabBarStyle: {
-        backgroundColor: COLORS.superAdmin.card,
-        borderTopColor: COLORS.superAdmin.border,
-        height: 60,
-        paddingBottom: 8,
-      },
-      tabBarActiveTintColor: COLORS.superAdmin.accent,
-      tabBarInactiveTintColor: COLORS.superAdmin.muted,
-    }}
-  >
-    <SuperTab.Screen
-      name="SuperDashboard"
-      component={SuperDashboardScreen}
-      options={{
-        title: 'HQ Home',
-        tabBarIcon: ({ focused, color }) => (
-          <TabBarIcon
-            name="stats-chart-outline"
-            focusedName="stats-chart"
-            focused={focused}
-            color={color}
-            activeBg={COLORS.superAdmin.tint}
-          />
-        ),
+const SuperAdminTabNavigator = () => {
+  const insets = useSafeAreaInsets();
+  const bottomInset = Math.max(insets.bottom, 8);
+
+  return (
+    <SuperTab.Navigator
+      screenOptions={{
+        headerStyle: { backgroundColor: COLORS.superAdmin.bg },
+        headerTintColor: COLORS.superAdmin.text,
+        headerTitleStyle: { fontWeight: '700', color: COLORS.superAdmin.text },
+        tabBarStyle: {
+          backgroundColor: COLORS.superAdmin.card,
+          borderTopColor: COLORS.superAdmin.border,
+          borderTopWidth: 1,
+          height: 56 + bottomInset,
+          paddingBottom: bottomInset,
+          paddingTop: 6,
+        },
+        tabBarLabelStyle: {
+          fontSize: 11,
+          fontWeight: '600',
+        },
+        tabBarIconStyle: {
+          width: 56,
+          height: 32,
+        },
+        tabBarActiveTintColor: COLORS.superAdmin.accent,
+        tabBarInactiveTintColor: COLORS.superAdmin.muted,
       }}
-    />
-    <SuperTab.Screen
-      name="MenuManagement"
-      component={MenuManagementScreen}
-      options={{
-        title: 'Menu',
-        tabBarIcon: ({ focused, color }) => (
-          <TabBarIcon
-            name="restaurant-outline"
-            focusedName="restaurant"
-            focused={focused}
-            color={color}
-            activeBg={COLORS.superAdmin.tint}
-          />
-        ),
-      }}
-    />
-    <SuperTab.Screen
-      name="RiderManagement"
-      component={RiderManagementScreen}
-      options={{
-        title: 'Riders',
-        tabBarIcon: ({ focused, color }) => (
-          <TabBarIcon
-            name="bicycle-outline"
-            focusedName="bicycle"
-            focused={focused}
-            color={color}
-            activeBg={COLORS.superAdmin.tint}
-          />
-        ),
-      }}
-    />
-    <SuperTab.Screen
-      name="SuperMore"
-      component={SuperAdminMoreStackNavigator}
-      options={{
-        headerShown: false,
-        title: 'More (6)',
-        tabBarIcon: ({ focused, color }) => (
-          <TabBarIcon
-            name="grid-outline"
-            focusedName="grid"
-            focused={focused}
-            color={color}
-            activeBg={COLORS.superAdmin.tint}
-          />
-        ),
-      }}
-    />
-  </SuperTab.Navigator>
-);
+    >
+      <SuperTab.Screen
+        name="SuperDashboard"
+        component={SuperDashboardScreen}
+        options={{
+          title: 'HQ Home',
+          tabBarIcon: ({ focused, color }) => (
+            <TabBarIcon
+              name="stats-chart-outline"
+              focusedName="stats-chart"
+              focused={focused}
+              color={color}
+              activeBg={COLORS.superAdmin.tint}
+              activeIconColor={COLORS.superAdmin.accent}
+            />
+          ),
+        }}
+      />
+      <SuperTab.Screen
+        name="OrderManagement"
+        component={OrderManagementScreen}
+        options={{
+          title: 'Orders',
+          tabBarIcon: ({ focused, color }) => (
+            <TabBarIcon
+              name="receipt-outline"
+              focusedName="receipt"
+              focused={focused}
+              color={color}
+              activeBg={COLORS.superAdmin.tint}
+              activeIconColor={COLORS.superAdmin.accent}
+            />
+          ),
+        }}
+      />
+      <SuperTab.Screen
+        name="MenuManagement"
+        component={MenuManagementScreen}
+        options={{
+          title: 'Menu',
+          tabBarIcon: ({ focused, color }) => (
+            <TabBarIcon
+              name="restaurant-outline"
+              focusedName="restaurant"
+              focused={focused}
+              color={color}
+              activeBg={COLORS.superAdmin.tint}
+              activeIconColor={COLORS.superAdmin.accent}
+            />
+          ),
+        }}
+      />
+      <SuperTab.Screen
+        name="RiderManagement"
+        component={RiderManagementScreen}
+        options={{
+          title: 'Riders',
+          tabBarIcon: ({ focused, color }) => (
+            <TabBarIcon
+              name="bicycle-outline"
+              focusedName="bicycle"
+              focused={focused}
+              color={color}
+              activeBg={COLORS.superAdmin.tint}
+              activeIconColor={COLORS.superAdmin.accent}
+            />
+          ),
+        }}
+      />
+      <SuperTab.Screen
+        name="SuperMore"
+        component={SuperAdminMoreStackNavigator}
+        options={{
+          headerShown: false,
+          title: `More (${SUPER_MORE_ITEMS.length})`,
+          tabBarIcon: ({ focused, color }) => (
+            <TabBarIcon
+              name="grid-outline"
+              focusedName="grid"
+              focused={focused}
+              color={color}
+              activeBg={COLORS.superAdmin.tint}
+              activeIconColor={COLORS.superAdmin.accent}
+            />
+          ),
+        }}
+      />
+    </SuperTab.Navigator>
+  );
+};
 
 // ─── Branch Manager Header Logout Component ─────────────────────────────────
 
@@ -308,120 +353,134 @@ const HeaderLogoutButton = () => {
 
 // ─── Branch Manager Tab Navigator (4 views) ─────────────────────────────────
 
-const BranchManagerTabNavigator = () => (
-  <BranchTab.Navigator
-    screenOptions={{
-      headerStyle: {
-        backgroundColor: COLORS.branchManager.card,
-        borderBottomColor: COLORS.branchManager.border,
-        borderBottomWidth: 1,
-        elevation: 0,
-        shadowOpacity: 0,
-      },
-      headerTitleStyle: {
-        ...TYPOGRAPHY.h3,
-        color: COLORS.branchManager.text,
-      },
-      headerTintColor: COLORS.branchManager.text,
-      headerRight: () => <HeaderLogoutButton />,
-      tabBarStyle: {
-        backgroundColor: COLORS.branchManager.card,
-        borderTopColor: COLORS.branchManager.border,
-        borderTopWidth: 1,
-        height: 64,
-        paddingBottom: 8,
-        paddingTop: 6,
-      },
-      tabBarLabelStyle: {
-        fontSize: 11,
-        fontWeight: '600',
-      },
-      tabBarActiveTintColor: COLORS.branchManager.primary,
-      tabBarInactiveTintColor: COLORS.branchManager.muted,
-    }}
-  >
-    <BranchTab.Screen
-      name="BranchDashboard"
-      component={BranchDashboardScreen}
-      options={{
-        title: 'Workspace',
-        tabBarIcon: ({ focused, color }) => (
-          <TabBarIcon
-            name="storefront-outline"
-            focusedName="storefront"
-            focused={focused}
-            color={color}
-            activeBg={COLORS.branchManager.tint}
-          />
-        ),
+const BranchManagerTabNavigator = () => {
+  const insets = useSafeAreaInsets();
+  const bottomInset = Math.max(insets.bottom, 8);
+
+  return (
+    <BranchTab.Navigator
+      screenOptions={{
+        headerStyle: {
+          backgroundColor: COLORS.branchManager.card,
+          borderBottomColor: COLORS.branchManager.border,
+          borderBottomWidth: 1,
+          elevation: 0,
+          shadowOpacity: 0,
+        },
+        headerTitleStyle: {
+          ...TYPOGRAPHY.h3,
+          color: COLORS.branchManager.text,
+        },
+        headerTintColor: COLORS.branchManager.text,
+        headerRight: () => <HeaderLogoutButton />,
+        tabBarStyle: {
+          backgroundColor: COLORS.branchManager.card,
+          borderTopColor: COLORS.branchManager.border,
+          borderTopWidth: 1,
+          height: 56 + bottomInset,
+          paddingBottom: bottomInset,
+          paddingTop: 6,
+        },
+        tabBarLabelStyle: {
+          fontSize: 11,
+          fontWeight: '600',
+        },
+        tabBarIconStyle: {
+          width: 56,
+          height: 32,
+        },
+        tabBarActiveTintColor: COLORS.branchManager.activeTabText,
+        tabBarInactiveTintColor: COLORS.branchManager.muted,
       }}
-    />
-    <BranchTab.Screen
-      name="OrderManagement"
-      component={OrderManagementScreen}
-      options={{
-        title: 'Orders',
-        tabBarIcon: ({ focused, color }) => (
-          <TabBarIcon
-            name="receipt-outline"
-            focusedName="receipt"
-            focused={focused}
-            color={color}
-            activeBg={COLORS.branchManager.tint}
-          />
-        ),
-      }}
-    />
-    <BranchTab.Screen
-      name="MenuManagement"
-      component={MenuManagementScreen}
-      options={{
-        title: 'Stock',
-        tabBarIcon: ({ focused, color }) => (
-          <TabBarIcon
-            name="restaurant-outline"
-            focusedName="restaurant"
-            focused={focused}
-            color={color}
-            activeBg={COLORS.branchManager.tint}
-          />
-        ),
-      }}
-    />
-    <BranchTab.Screen
-      name="RiderManagement"
-      component={RiderManagementScreen}
-      options={{
-        title: 'Riders',
-        tabBarIcon: ({ focused, color }) => (
-          <TabBarIcon
-            name="bicycle-outline"
-            focusedName="bicycle"
-            focused={focused}
-            color={color}
-            activeBg={COLORS.branchManager.tint}
-          />
-        ),
-      }}
-    />
-    <BranchTab.Screen
-      name="DineInReels"
-      component={DineInPostManagementScreen}
-      options={{
-        title: 'Reels',
-        tabBarIcon: ({ focused, color }) => (
-          <TabBarIcon
-            name="videocam-outline"
-            focusedName="videocam"
-            focused={focused}
-            color={color}
-            activeBg={COLORS.branchManager.tint}
-          />
-        ),
-      }}
-    />
-  </BranchTab.Navigator>
-);
+    >
+      <BranchTab.Screen
+        name="BranchDashboard"
+        component={BranchDashboardScreen}
+        options={{
+          title: 'Workspace',
+          tabBarIcon: ({ focused, color }) => (
+            <TabBarIcon
+              name="storefront-outline"
+              focusedName="storefront"
+              focused={focused}
+              color={color}
+              activeBg={COLORS.branchManager.activeTabBg}
+              activeIconColor={COLORS.branchManager.activeTabIcon}
+            />
+          ),
+        }}
+      />
+      <BranchTab.Screen
+        name="OrderManagement"
+        component={OrderManagementScreen}
+        options={{
+          title: 'Orders',
+          tabBarIcon: ({ focused, color }) => (
+            <TabBarIcon
+              name="receipt-outline"
+              focusedName="receipt"
+              focused={focused}
+              color={color}
+              activeBg={COLORS.branchManager.activeTabBg}
+              activeIconColor={COLORS.branchManager.activeTabIcon}
+            />
+          ),
+        }}
+      />
+      <BranchTab.Screen
+        name="MenuManagement"
+        component={MenuManagementScreen}
+        options={{
+          title: 'Stock',
+          tabBarIcon: ({ focused, color }) => (
+            <TabBarIcon
+              name="restaurant-outline"
+              focusedName="restaurant"
+              focused={focused}
+              color={color}
+              activeBg={COLORS.branchManager.activeTabBg}
+              activeIconColor={COLORS.branchManager.activeTabIcon}
+            />
+          ),
+        }}
+      />
+      <BranchTab.Screen
+        name="RiderManagement"
+        component={RiderManagementScreen}
+        options={{
+          title: 'Riders',
+          tabBarIcon: ({ focused, color }) => (
+            <TabBarIcon
+              name="bicycle-outline"
+              focusedName="bicycle"
+              focused={focused}
+              color={color}
+              activeBg={COLORS.branchManager.activeTabBg}
+              activeIconColor={COLORS.branchManager.activeTabIcon}
+            />
+          ),
+        }}
+      />
+      <BranchTab.Screen
+        name="DineInReels"
+        component={DineInPostManagementScreen}
+        options={{
+          title: 'Reels',
+          tabBarIcon: ({ focused, color }) => (
+            <TabBarIcon
+              name="videocam-outline"
+              focusedName="videocam"
+              focused={focused}
+              color={color}
+              activeBg={COLORS.branchManager.activeTabBg}
+              activeIconColor={COLORS.branchManager.activeTabIcon}
+            />
+          ),
+        }}
+      />
+    </BranchTab.Navigator>
+  );
+};
 
 // ─── Root App Navigator ───────────────────────────────────────────────────────
 
@@ -555,15 +614,18 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   tabIconWrapper: {
-    width: 38,
+    width: 52,
     height: 30,
+    borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
   },
   tabIconPill: {
-    paddingHorizontal: 16,
-    paddingVertical: 3,
-    borderRadius: RADIUS.round,
+    width: 52,
+    height: 30,
+    borderRadius: 15,
+    paddingHorizontal: 0,
+    paddingVertical: 0,
     alignItems: 'center',
     justifyContent: 'center',
   },

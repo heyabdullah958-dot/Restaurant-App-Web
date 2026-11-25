@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Delete Account &amp; Data — GetFood</title>
+  <meta name="description" content="Official Google Play Account Deletion and Personal Data Removal instructions for GetFood (com.getfood.customer)." />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --primary: #E94124;
+      --primary-hover: #C81E1E;
+      --bg-dark: #1F1A17;
+      --bg-card: #FFFFFF;
+      --bg-body: #F8FAFC;
+      --text-main: #1E293B;
+      --text-muted: #64748B;
+      --border-color: #E2E8F0;
+      --callout-bg: #FFF5F5;
+      --callout-border: #E94124;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: var(--bg-body);
+      color: var(--text-main);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    header {
+      background: linear-gradient(135deg, #FFF8F6 0%, #FFFFFF 100%);
+      color: #1F1A17;
+      padding: 2.5rem 1.5rem 2rem 1.5rem;
+      border-bottom: 2px solid #FEE2E2;
+    }
+
+    .header-container {
+      max-width: 860px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 0.9rem;
+    }
+
+    .brand-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      background: #FFF1F2;
+      border: 1px solid #FECDD3;
+      color: #E94124;
+      padding: 0.35rem 0.85rem;
+      border-radius: 9999px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      width: fit-content;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .header-title {
+      font-size: 2.1rem;
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      color: #1F1A17;
+    }
+
+    .header-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1.25rem;
+      font-size: 0.9rem;
+      color: var(--text-muted);
+    }
+
+    .header-meta span strong {
+      color: #1F1A17;
+    }
+
+    .nav-bar {
+      background: #FFFFFF;
+      border-bottom: 1px solid var(--border-color);
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+    }
+
+    .nav-container {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 0.75rem 1.5rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+    }
+
+    .nav-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+    }
+
+    .nav-link {
+      text-decoration: none;
+      color: var(--text-muted);
+      font-weight: 500;
+      font-size: 0.9rem;
+      padding: 0.35rem 0.75rem;
+      border-radius: 0.375rem;
+      transition: all 0.2s ease;
+    }
+
+    .nav-link:hover, .nav-link.active {
+      color: var(--primary);
+      background: rgba(233, 65, 36, 0.08);
+      font-weight: 600;
+    }
+
+    main {
+      max-width: 860px;
+      margin: 2rem auto 4rem auto;
+      padding: 0 1.5rem;
+    }
+
+    .content-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 0.75rem;
+      padding: 2rem;
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.03);
+    }
+
+    @media (max-width: 640px) {
+      .content-card {
+        padding: 1.35rem;
+      }
+      .header-title {
+        font-size: 1.7rem;
+      }
+    }
+
+    section {
+      margin-bottom: 2rem;
+    }
+
+    section:last-child {
+      margin-bottom: 0;
+    }
+
+    h2 {
+      font-size: 1.3rem;
+      font-weight: 700;
+      color: var(--bg-dark);
+      margin-bottom: 0.85rem;
+      padding-bottom: 0.4rem;
+      border-bottom: 2px solid #F1F5F9;
+    }
+
+    p {
+      margin-bottom: 0.9rem;
+      color: var(--text-main);
+      font-size: 0.95rem;
+    }
+
+    ul, ol {
+      margin-bottom: 1rem;
+      padding-left: 1.5rem;
+    }
+
+    li {
+      margin-bottom: 0.45rem;
+      font-size: 0.95rem;
+    }
+
+    .callout {
+      background: var(--callout-bg);
+      border-left: 4px solid var(--callout-border);
+      padding: 1.15rem 1.25rem;
+      border-radius: 0 0.5rem 0.5rem 0;
+      margin: 1.25rem 0;
+    }
+
+    .callout-title {
+      font-weight: 700;
+      color: var(--primary);
+      margin-bottom: 0.35rem;
+      font-size: 0.95rem;
+    }
+
+    .callout p {
+      margin-bottom: 0;
+      font-size: 0.9rem;
+      color: #7F1D1D;
+    }
+
+    .cta-button {
+      display: inline-block;
+      background-color: var(--primary);
+      color: #FFFFFF;
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 0.95rem;
+      padding: 0.8rem 1.4rem;
+      border-radius: 0.6rem;
+      margin-top: 0.5rem;
+    }
+
+    .cta-button:hover {
+      background-color: var(--primary-hover);
+    }
+
+    .info-box {
+      background: #F1F5F9;
+      padding: 1.15rem;
+      border-radius: 0.5rem;
+      margin-top: 0.75rem;
+    }
+
+    footer {
+      background: #F8FAFC;
+      color: #64748B;
+      padding: 2rem 1.5rem;
+      text-align: center;
+      font-size: 0.875rem;
+      border-top: 1px solid #E2E8F0;
+    }
+
+    footer a {
+      color: var(--primary);
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="header-container">
+      <div class="brand-badge">
+        <span>GetFood Account Privacy</span>
+      </div>
+      <h1 class="header-title">Delete Your GetFood Account</h1>
+      <div class="header-meta">
+        <span>App: <strong>GetFood</strong></span>
+        <span>Android Package: <strong>com.getfood.customer</strong></span>
+        <span>Developer: <strong>GetFood Platform (Lahore, Pakistan)</strong></span>
+      </div>
+    </div>
+  </header>
+
+  <nav class="nav-bar">
+    <div class="nav-container">
+      <div class="nav-links">
+        <a href="/privacy-policy" class="nav-link">Privacy Policy</a>
+        <a href="/terms-of-service" class="nav-link">Terms of Service</a>
+        <a href="/delete-account" class="nav-link active">Delete Account</a>
+      </div>
+    </div>
+  </nav>
+
+  <main>
+    <article class="content-card">
+
+      <section>
+        <h2>1. Option A — Instant In-App Account Deletion</h2>
+        <p>
+          If you have the <strong>GetFood</strong> mobile app installed and are signed in, you can permanently delete your account immediately inside the app:
+        </p>
+        <ol>
+          <li>Open the <strong>GetFood</strong> app on your device and ensure you are signed in.</li>
+          <li>Tap the <strong>Profile</strong> tab in the bottom navigation bar.</li>
+          <li>Scroll to the bottom of the Settings section and tap <strong>Delete Account</strong>.</li>
+          <li>Confirm by tapping <strong>Delete Permanently</strong> in the confirmation dialog.</li>
+        </ol>
+        <div class="callout">
+          <div class="callout-title">Immediate Effect</div>
+          <p>
+            In-app deletion permanently removes your user account, sign-in access, and active tokens immediately.
+          </p>
+        </div>
+      </section>
+
+      <section>
+        <h2>2. Option B — Web / Email Deletion Request (If You Uninstalled the App)</h2>
+        <p>
+          If you have uninstalled GetFood or cannot access your account, you can submit an account and data deletion request directly to our Privacy &amp; Support team without reinstalling the app:
+        </p>
+        <ol>
+          <li>Send an email to <a href="mailto:support@getfoodpk.com?subject=Account%20Deletion%20Request" style="color: var(--primary); font-weight: 600;">support@getfoodpk.com</a> with the subject line <strong>Account Deletion Request</strong>.</li>
+          <li>Include your registered <strong>email address</strong>, <strong>username</strong>, or <strong>phone number</strong> so we can locate and verify ownership of your account.</li>
+          <li>Our support operations team verifies and completes email deletion requests within <strong>7 business days</strong>.</li>
+        </ol>
+        <a class="cta-button" href="mailto:support@getfoodpk.com?subject=Account%20Deletion%20Request&body=Please%20permanently%20delete%20my%20GetFood%20account.%0A%0ARegistered%20Email%20or%20Username%3A%20%0ARegistered%20Phone%20Number%3A%20">
+          Request Account Deletion via Email
+        </a>
+      </section>
+
+      <section>
+        <h2>3. Data Permanently Deleted</h2>
+        <p>When your GetFood account is deleted (either in-app or via support request), the following personal data is permanently removed:</p>
+        <ul>
+          <li><strong>Account Profile &amp; Credentials:</strong> Your username, password hash, display name, email address, and phone number.</li>
+          <li><strong>External Sign-In Link:</strong> Your linked Google Sign-In identifier (<code>google_sub</code>).</li>
+          <li><strong>Saved Delivery Details:</strong> Stored street addresses and saved location labels.</li>
+          <li><strong>Loyalty Rewards &amp; Tokens:</strong> Your accumulated GetFood loyalty points balance, active JWT sessions, and Firebase Cloud Messaging (FCM) device notification tokens.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>4. Data Retained &amp; Retention Period</h2>
+        <p>
+          Certain minimal transactional records are kept strictly in anonymized form where required by law or commercial accounting obligations:
+        </p>
+        <ul>
+          <li><strong>Anonymized Order Receipts:</strong> Past completed order invoices and financial totals are disassociated from your deleted user profile (your account foreign key is cleared/anonymized) and retained for up to <strong>3 years</strong> solely for tax, audit, and statutory accounting compliance in Pakistan.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>5. Contact &amp; Verification Desk</h2>
+        <div class="info-box">
+          <p style="margin-bottom: 0.3rem;"><strong>GetFood Platform Support &amp; Privacy Operations</strong></p>
+          <p style="margin-bottom: 0.3rem;">Email: <a href="mailto:support@getfoodpk.com" style="color: var(--primary); font-weight: 600;">support@getfoodpk.com</a></p>
+          <p style="margin-bottom: 0;">Location: Lahore, Punjab, Pakistan</p>
+        </div>
+      </section>
+
+    </article>
+  </main>
+
+  <footer>
+    <div style="max-width: 860px; margin: 0 auto;">
+      <p>&copy; 2026 GetFood Platform. All rights reserved.</p>
+      <p style="margin-top: 0.45rem;">
+        Active Launch Brands: Blue &middot; Fomo &middot; Jushh PK &middot; Tandoori Stop
+      </p>
+    </div>
+  </footer>
+
+</body>
+</html>

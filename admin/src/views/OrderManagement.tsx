@@ -150,15 +150,29 @@ export const OrderManagement: React.FC = () => {
     document.body.removeChild(link);
   };
 
+  const getCleanSpecialNotes = (notes?: string | null, selectedOptions?: any[]) => {
+    if (!notes || !notes.trim()) return '';
+    const trimmed = notes.trim();
+    if (selectedOptions && Array.isArray(selectedOptions) && selectedOptions.length > 0) {
+      const legacyOptString = selectedOptions
+        .map((opt: any) => `${opt.name || 'Option'} (+Rs. ${opt.price_modifier || 0})`)
+        .join(', ');
+      if (trimmed === legacyOptString) return '';
+    }
+    return trimmed;
+  };
+
   const handlePrintReceipt = (order: Order) => {
     const printWindow = window.open('', '_blank', 'width=400,height=600');
     if (!printWindow) return;
+    const isPickup = order.order_type === 'PICKUP' || order.order_type === 'TAKEAWAY';
     const itemsHtml = (order.items || []).map((i: any) => {
       const optionsHtml = (i.selected_options && Array.isArray(i.selected_options) && i.selected_options.length > 0)
         ? `<div style="font-size: 10px; color: #555; padding-left: 8px;">+ ${i.selected_options.map((opt: any) => opt.name || opt.title || opt).join(', ')}</div>`
         : '';
-      const notesHtml = i.special_notes
-        ? `<div style="font-size: 10px; color: #b45309; padding-left: 8px; font-style: italic;">Note: ${i.special_notes}</div>`
+      const cleanNote = getCleanSpecialNotes(i.special_notes, i.selected_options);
+      const notesHtml = cleanNote
+        ? `<div style="font-size: 10px; color: #b45309; padding-left: 8px; font-style: italic;">Note: ${cleanNote}</div>`
         : '';
       return `
         <tr>
@@ -180,6 +194,15 @@ export const OrderManagement: React.FC = () => {
       ? (order.cod_settled ? ' [COD SETTLED]' : ' [COD UNSETTLED]')
       : '';
 
+    const addressLabel = isPickup ? 'Pickup Outlet' : 'Address';
+    const addressValue = isPickup
+      ? (order.branch_address || (order.branch_name ? `${order.branch_name} Branch` : order.delivery_address))
+      : order.delivery_address;
+    const paymentLabel = isPickup && order.payment_method?.toLowerCase() === 'cod'
+      ? `PAY AT COUNTER${codStatus}`
+      : `${order.payment_method?.toUpperCase()}${codStatus}`;
+    const displaySubtotal = Number(order.items_subtotal ?? order.subtotal ?? 0);
+
     printWindow.document.write(`
       <html>
         <head>
@@ -194,19 +217,22 @@ export const OrderManagement: React.FC = () => {
         </head>
         <body>
           <h2>GetFood Receipt</h2>
-          <div style="text-align: center;">Order ${order.display_order_id || `#${order.id}`}</div>
+          <div style="text-align: center;">Order ${order.display_order_id || `#${order.id}`} (${isPickup ? 'PICKUP' : order.order_type || 'DELIVERY'})</div>
           <div style="text-align: center; font-size: 10px;">${new Date(order.created_at).toLocaleString()}</div>
           <div class="divider"></div>
           <div>Customer: ${order.guest_name}</div>
           <div>Phone: ${order.guest_phone}</div>
-          <div>Address: ${order.delivery_address}</div>
+          <div>${addressLabel}: ${addressValue}</div>
           ${generalNotesHtml}
           <div class="divider"></div>
           <table>${itemsHtml}</table>
           <div class="divider"></div>
           <table>
+            <tr><td>Items Subtotal</td><td style="text-align: right;">Rs. ${displaySubtotal}</td></tr>
+            ${Number(order.discount || 0) > 0 ? `<tr><td>Discounts Saved</td><td style="text-align: right;">-Rs. ${order.discount}</td></tr>` : ''}
+            ${!isPickup ? `<tr><td>Delivery Fee</td><td style="text-align: right;">Rs. ${order.delivery_fee}</td></tr>` : ''}
             <tr class="total">
-              <td>Total (${order.payment_method?.toUpperCase()}${codStatus})</td>
+              <td>Total (${paymentLabel})</td>
               <td style="text-align: right;">Rs. ${order.total}</td>
             </tr>
           </table>
@@ -413,7 +439,7 @@ export const OrderManagement: React.FC = () => {
       icon: <div className="animate-spin rounded-full h-3.5 w-3.5 border-2 border-amber-400 border-t-transparent" /> 
     },
     { 
-      title: 'Out For Delivery', 
+      title: 'Out For Delivery / Ready', 
       status: 'out_for_delivery', 
       color: 'text-sky-400', 
       border: 'border-l-sky-500',
@@ -451,9 +477,10 @@ export const OrderManagement: React.FC = () => {
       return;
     }
 
-    // Intercept 'out_for_delivery' transition: if no rider assigned, show Rider Assignment Modal
+    // Intercept 'out_for_delivery' transition only for Delivery orders lacking a rider
+    const isDeliveryOrder = !order.order_type || order.order_type === 'DELIVERY';
     const hasRider = (order as any).rider || (order as any).rider_id;
-    if (newStatus === 'out_for_delivery' && !hasRider) {
+    if (newStatus === 'out_for_delivery' && isDeliveryOrder && !hasRider) {
       openRiderAssignmentModal(order, false);
       return;
     }
@@ -691,6 +718,10 @@ export const OrderManagement: React.FC = () => {
                 {/* Column Cards Container */}
                 <div className="flex-1 space-y-3.5 overflow-y-auto pr-1 custom-scrollbar">
                   {colOrders.map((order) => {
+                    const isDeliveryOrder = !order.order_type || order.order_type === 'DELIVERY';
+                    const isPickupOrder = order.order_type === 'PICKUP' || order.order_type === 'TAKEAWAY';
+                    const isDineInOrder = order.order_type === 'DINE_IN';
+
                     return (
                       <div 
                         key={order.id} 
@@ -714,13 +745,13 @@ export const OrderManagement: React.FC = () => {
                                   ⚡ HQ Admin Override
                                 </span>
                               )}
-                              {order.order_type === 'DINE_IN' ? (
+                              {isDineInOrder ? (
                                 <span className="text-[10px] font-black uppercase tracking-wider bg-purple-500/20 border border-purple-500/40 text-purple-300 px-2 py-0.5 rounded-md flex items-center gap-1 shadow-sm">
                                   🍽️ Dine-In {order.table_number ? `(Table #${order.table_number})` : ''}
                                 </span>
-                              ) : order.order_type === 'TAKEAWAY' ? (
+                              ) : isPickupOrder ? (
                                 <span className="text-[10px] font-black uppercase tracking-wider bg-amber-500/20 border border-amber-500/40 text-amber-300 px-2 py-0.5 rounded-md flex items-center gap-1 shadow-sm">
-                                  🛍️ Takeaway
+                                  🛍️ Pickup
                                 </span>
                               ) : (
                                 <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 px-2 py-0.5 rounded-md flex items-center gap-1 shadow-sm">
@@ -737,48 +768,54 @@ export const OrderManagement: React.FC = () => {
                             </div>
                           </div>
 
-                          {/* Rider Assignment Bar (Prominent Top Position) */}
-                          <div className="mb-3 p-2 rounded-xl bg-slate-900 border border-slate-800 shadow-sm">
-                            {order.rider ? (
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-1.5 text-xs font-black text-sky-400 truncate">
-                                  <Bike size={15} className="flex-shrink-0 text-sky-400" />
-                                  <span className="truncate">🚴 {order.rider.name}</span>
-                                  {order.rider.phone && <span className="text-[10px] text-slate-400 font-mono">({order.rider.phone})</span>}
+                          {/* Rider Assignment Bar (Delivery Only) or Counter Ready Pill (Pickup Stage 3) */}
+                          {isDeliveryOrder ? (
+                            <div className="mb-3 p-2 rounded-xl bg-slate-900 border border-slate-800 shadow-sm">
+                              {order.rider ? (
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-1.5 text-xs font-black text-sky-400 truncate">
+                                    <Bike size={15} className="flex-shrink-0 text-sky-400" />
+                                    <span className="truncate">🚴 {order.rider.name}</span>
+                                    {order.rider.phone && <span className="text-[10px] text-slate-400 font-mono">({order.rider.phone})</span>}
+                                  </div>
+                                  <div className="flex items-center gap-1 flex-shrink-0">
+                                    <button
+                                      onClick={() => openRiderAssignmentModal(order)}
+                                      title="Reassign / Change Rider"
+                                      className="p-1.5 bg-slate-800 hover:bg-slate-700 text-sky-300 text-[10px] font-bold rounded-lg flex items-center gap-1 transition-colors cursor-pointer border border-sky-500/20"
+                                    >
+                                      <Edit3 size={12} />
+                                      <span>Change</span>
+                                    </button>
+                                    <button
+                                      onClick={() => triggerRiderWhatsApp(order)}
+                                      title="Send WhatsApp Dispatch to Rider"
+                                      className="px-2 py-1.5 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-400 text-[10px] font-black rounded-lg flex items-center gap-1 transition-colors cursor-pointer border border-emerald-500/30"
+                                    >
+                                      <MessageSquare size={12} /> WhatsApp
+                                    </button>
+                                  </div>
                                 </div>
-                                <div className="flex items-center gap-1 flex-shrink-0">
+                              ) : (
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-400 truncate">
+                                    <Bike size={14} className="flex-shrink-0 text-slate-500" />
+                                    <span className="truncate text-slate-400">Rider: <strong className="text-amber-400 font-black uppercase text-[10px]">Unassigned</strong></span>
+                                  </div>
                                   <button
                                     onClick={() => openRiderAssignmentModal(order)}
-                                    title="Reassign / Change Rider"
-                                    className="p-1.5 bg-slate-800 hover:bg-slate-700 text-sky-300 text-[10px] font-bold rounded-lg flex items-center gap-1 transition-colors cursor-pointer border border-sky-500/20"
+                                    className="px-3 py-1.5 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white text-xs font-black rounded-lg shadow-md flex items-center gap-1 transition-all cursor-pointer active:scale-95"
                                   >
-                                    <Edit3 size={12} />
-                                    <span>Change</span>
-                                  </button>
-                                  <button
-                                    onClick={() => triggerRiderWhatsApp(order)}
-                                    title="Send WhatsApp Dispatch to Rider"
-                                    className="px-2 py-1.5 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-400 text-[10px] font-black rounded-lg flex items-center gap-1 transition-colors cursor-pointer border border-emerald-500/30"
-                                  >
-                                    <MessageSquare size={12} /> WhatsApp
+                                    <Bike size={13} /> + Assign Rider
                                   </button>
                                 </div>
-                              </div>
-                            ) : (
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-400 truncate">
-                                  <Bike size={14} className="flex-shrink-0 text-slate-500" />
-                                  <span className="truncate text-slate-400">Rider: <strong className="text-amber-400 font-black uppercase text-[10px]">Unassigned</strong></span>
-                                </div>
-                                <button
-                                  onClick={() => openRiderAssignmentModal(order)}
-                                  className="px-3 py-1.5 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white text-xs font-black rounded-lg shadow-md flex items-center gap-1 transition-all cursor-pointer active:scale-95"
-                                >
-                                  <Bike size={13} /> + Assign Rider
-                                </button>
-                              </div>
-                            )}
-                          </div>
+                              )}
+                            </div>
+                          ) : isPickupOrder && order.status === 'out_for_delivery' ? (
+                            <div className="mb-3 p-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-extrabold flex items-center gap-2">
+                              <span>🛍️ Ready at Counter — Awaiting Customer Pickup</span>
+                            </div>
+                          ) : null}
 
                           {/* Customer Info */}
                           <div className="space-y-1.5 mb-3.5 bg-slate-950/20 p-2.5 rounded-lg border border-slate-900/10">
@@ -792,7 +829,11 @@ export const OrderManagement: React.FC = () => {
                             </div>
                             <div className="flex items-start gap-1.5 text-[11px] text-slate-400 leading-relaxed">
                               <MapPin size={10} className="mt-0.5 flex-shrink-0 text-slate-500" />
-                              <span className="line-clamp-none break-words">{order.delivery_address}</span>
+                              <span className="line-clamp-none break-words">
+                                {isPickupOrder
+                                  ? `Pickup Outlet: ${order.branch_address || (order.branch_name ? `${order.branch_name} Branch` : order.delivery_address)}`
+                                  : order.delivery_address}
+                              </span>
                             </div>
                             {order.branch_name && (
                               <div className="flex items-center gap-1.5 mt-1">
@@ -805,7 +846,9 @@ export const OrderManagement: React.FC = () => {
 
                           {/* Items summary list */}
                           <div className="border-t border-slate-900 pt-3 mb-3.5 space-y-2">
-                            {order.items.map((item, idx) => (
+                            {order.items.map((item, idx) => {
+                              const cleanItemNote = getCleanSpecialNotes(item.special_notes, item.selected_options);
+                              return (
                               <div key={idx} className="text-[11px] text-slate-300">
                                 <div className="flex justify-between items-start">
                                   <span className="flex-1 pr-2 break-words">
@@ -826,14 +869,15 @@ export const OrderManagement: React.FC = () => {
                                     })}
                                   </div>
                                 )}
-                                {item.special_notes && (
+                                {cleanItemNote && (
                                   <div className="text-[10px] text-amber-400/90 italic pl-4 mt-0.5 flex items-center gap-1">
                                     <span>📝</span>
-                                    <span>"{item.special_notes}"</span>
+                                    <span>"{cleanItemNote}"</span>
                                   </div>
                                 )}
                               </div>
-                            ))}
+                              );
+                            })}
                             {order.special_notes && (
                               <div className="bg-amber-500/10 border border-amber-500/20 rounded p-1.5 text-[10px] text-amber-300">
                                 <span className="font-bold">📝 Order Note:</span> {order.special_notes}
@@ -848,7 +892,7 @@ export const OrderManagement: React.FC = () => {
                             <div className="flex items-center gap-1.5">
                               <span className="text-[11px] uppercase font-black text-slate-400 flex items-center gap-0.5">
                                 <DollarSign size={10} className="text-slate-500" />
-                                {order.payment_method}
+                                {isPickupOrder && order.payment_method?.toLowerCase() === 'cod' ? 'PAY AT COUNTER' : order.payment_method}
                               </span>
                               {order.payment_method?.toLowerCase() === 'cod' && (
                                 <span className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded border uppercase ${
@@ -860,7 +904,14 @@ export const OrderManagement: React.FC = () => {
                                 </span>
                               )}
                             </div>
-                            <span className="font-extrabold text-sm text-emerald-400">Rs. {order.total}</span>
+                            <div className="text-right">
+                              {Number(order.discount || 0) > 0 && (
+                                <div className="text-[10px] text-slate-400">
+                                  Sub: Rs.{order.items_subtotal ?? order.subtotal} · Saved: Rs.{order.discount}
+                                </div>
+                              )}
+                              <span className="font-extrabold text-sm text-emerald-400">Rs. {order.total}</span>
+                            </div>
                           </div>
 
                           {/* Kanban Action buttons */}
@@ -875,12 +926,28 @@ export const OrderManagement: React.FC = () => {
                             )}
 
                             {order.status === 'preparing' && (
-                              <button
-                                onClick={() => handleStatusChange(order, 'out_for_delivery')}
-                                className="w-full flex items-center justify-center gap-1.5 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-black py-2 rounded-lg text-xs transition-all shadow-md active:scale-[0.98]"
-                              >
-                                🛵 Dispatch Out For Delivery →
-                              </button>
+                              isDeliveryOrder ? (
+                                <button
+                                  onClick={() => handleStatusChange(order, 'out_for_delivery')}
+                                  className="w-full flex items-center justify-center gap-1.5 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-black py-2 rounded-lg text-xs transition-all shadow-md active:scale-[0.98]"
+                                >
+                                  🛵 Dispatch Out For Delivery →
+                                </button>
+                              ) : isPickupOrder ? (
+                                <button
+                                  onClick={() => handleStatusChange(order, 'out_for_delivery')}
+                                  className="w-full flex items-center justify-center gap-1.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black py-2 rounded-lg text-xs transition-all shadow-md active:scale-[0.98]"
+                                >
+                                  🛍️ Mark Ready for Pickup →
+                                </button>
+                              ) : (
+                                <button
+                                  onClick={() => handleStatusChange(order, 'delivered')}
+                                  className="w-full flex items-center justify-center gap-1.5 bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-500 hover:to-green-500 text-white font-black py-2 rounded-lg text-xs transition-all shadow-md active:scale-[0.98]"
+                                >
+                                  <CheckCircle size={13} /> 🍽️ Mark Served / Done
+                                </button>
+                              )
                             )}
 
                             {order.status === 'out_for_delivery' && (
@@ -888,7 +955,7 @@ export const OrderManagement: React.FC = () => {
                                 onClick={() => handleStatusChange(order, 'delivered')}
                                 className="w-full flex items-center justify-center gap-1.5 bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-500 hover:to-green-500 text-white font-black py-2 rounded-lg text-xs transition-all shadow-md active:scale-[0.98]"
                               >
-                                <CheckCircle size={13} /> Mark Delivered ✅
+                                <CheckCircle size={13} /> {isPickupOrder ? '✅ Mark Picked Up' : 'Mark Delivered ✅'}
                               </button>
                             )}
 
@@ -910,23 +977,29 @@ export const OrderManagement: React.FC = () => {
                               >
                                 <option value="received" className="bg-slate-900 text-slate-100 font-bold" style={{ backgroundColor: '#0f172a', color: '#ffffff' }}>Received</option>
                                 <option value="preparing" className="bg-slate-900 text-slate-100 font-bold" style={{ backgroundColor: '#0f172a', color: '#ffffff' }}>Preparing</option>
-                                <option value="out_for_delivery" className="bg-slate-900 text-slate-100 font-bold" style={{ backgroundColor: '#0f172a', color: '#ffffff' }}>Out For Delivery</option>
-                                <option value="delivered" className="bg-slate-900 text-slate-100 font-bold" style={{ backgroundColor: '#0f172a', color: '#ffffff' }}>Delivered</option>
+                                <option value="out_for_delivery" className="bg-slate-900 text-slate-100 font-bold" style={{ backgroundColor: '#0f172a', color: '#ffffff' }}>
+                                  {isPickupOrder ? 'Ready for Pickup' : 'Out For Delivery'}
+                                </option>
+                                <option value="delivered" className="bg-slate-900 text-slate-100 font-bold" style={{ backgroundColor: '#0f172a', color: '#ffffff' }}>
+                                  {isPickupOrder ? 'Picked Up' : isDineInOrder ? 'Served' : 'Delivered'}
+                                </option>
                                 <option value="cancelled" className="bg-slate-900 text-slate-100 font-bold" style={{ backgroundColor: '#0f172a', color: '#ffffff' }}>❌ Cancel Order</option>
                               </select>
                             </div>
 
-                            {/* Rider dispatch via WhatsApp & Print Receipt */}
+                            {/* Rider dispatch via WhatsApp (Delivery Only) & Print Receipt */}
                             <div className="flex gap-2">
-                              <button
-                                onClick={() => triggerRiderWhatsApp(order)}
-                                className="flex-1 flex items-center justify-center gap-1.5 bg-slate-900 hover:bg-slate-800 border border-emerald-500/30 text-emerald-400 font-extrabold py-1.5 rounded-lg text-[10px] transition-all shadow-sm active:scale-[0.98]"
-                              >
-                                <MessageSquare size={11} /> WhatsApp Rider
-                              </button>
+                              {isDeliveryOrder && (
+                                <button
+                                  onClick={() => triggerRiderWhatsApp(order)}
+                                  className="flex-1 flex items-center justify-center gap-1.5 bg-slate-900 hover:bg-slate-800 border border-emerald-500/30 text-emerald-400 font-extrabold py-1.5 rounded-lg text-[10px] transition-all shadow-sm active:scale-[0.98]"
+                                >
+                                  <MessageSquare size={11} /> WhatsApp Rider
+                                </button>
+                              )}
                               <button
                                 onClick={() => handlePrintReceipt(order)}
-                                className="px-3 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold py-1.5 rounded-lg text-[10px] transition-all"
+                                className={`${isDeliveryOrder ? 'px-3' : 'w-full'} bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold py-1.5 rounded-lg text-[10px] transition-all`}
                               >
                                 🖨️ Print
                               </button>
@@ -964,11 +1037,13 @@ export const OrderManagement: React.FC = () => {
               <div key={order.id} className="bg-slate-950/60 border border-emerald-900/40 p-4 rounded-xl space-y-3">
                 <div className="flex justify-between items-center border-b border-slate-800 pb-2">
                   <span className="font-extrabold text-xs text-slate-200">{order.display_order_id || `#${order.id}`} {order.restaurant_name && `(${order.restaurant_name})`}</span>
-                  <span className="text-[10px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">DELIVERED</span>
+                  <span className="text-[10px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                    {(order.order_type === 'PICKUP' || order.order_type === 'TAKEAWAY') ? 'PICKED UP' : order.order_type === 'DINE_IN' ? 'SERVED' : 'DELIVERED'}
+                  </span>
                 </div>
                 <div className="text-xs space-y-1 text-slate-300">
                   <p><strong>Customer:</strong> {order.guest_name || order.user_or_guest} ({order.guest_phone || 'N/A'})</p>
-                  <p><strong>Address:</strong> {order.delivery_address}</p>
+                  <p><strong>{(order.order_type === 'PICKUP' || order.order_type === 'TAKEAWAY') ? 'Pickup Location:' : order.order_type === 'DINE_IN' ? 'Table / Dine-In:' : 'Address:'}</strong> {order.delivery_address}</p>
                   <div className="flex items-center justify-between">
                     <p><strong>Total:</strong> Rs. {order.total} ({order.payment_method.toUpperCase()})</p>
                     {order.payment_method?.toLowerCase() === 'cod' && (

@@ -53,7 +53,9 @@ export default function NotificationToast({ navigationRef }: NotificationToastPr
     if (activeNotif?.order_id && navigationRef?.current?.isReady()) {
       navigationRef.current.navigate('Tracking', {
         orderId: activeNotif.order_id,
-        openReviewModal: activeNotif.title.includes('Delivered'),
+        openReviewModal:
+          activeNotif.title.includes('Delivered') ||
+          activeNotif.title.includes('Picked Up'),
       });
     }
   };

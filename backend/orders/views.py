@@ -126,7 +126,7 @@ class OrderListCreateView(generics.ListCreateAPIView):
 
     def get_queryset(self):
         user = self.request.user
-        queryset = Order.objects.select_related('restaurant', 'branch', 'rider__branch__restaurant').prefetch_related('items__menu_item').order_by('-created_at')
+        queryset = Order.objects.select_related('restaurant', 'branch', 'rider__branch__restaurant', 'review').prefetch_related('items__menu_item', 'loyalty_transactions').order_by('-created_at')
         
         # If user is a branch manager (staff but not superuser), filter by their managed restaurant/branch
         if user.is_authenticated and user.is_staff and not user.is_superuser:
@@ -257,7 +257,7 @@ Special Notes: {order.special_instructions or 'None'}
 Placed at: {order.created_at.strftime('%d %b %Y, %I:%M %p')}
 
 Log in to admin panel to update status:
-https://foodsphere-admin.pages.dev
+https://admin.getfoodpk.com
 
 — GetFood Partner Platform
 """
@@ -287,7 +287,7 @@ Payment:     {order.get_payment_method_display()}
 Placed at:   {order.created_at.strftime('%d %b %Y, %I:%M %p')}
 ─────────────────────────────
 Log in to GetFood Partner Portal:
-https://foodsphere-admin.pages.dev
+https://admin.getfoodpk.com
 
 — GetFood Partner Platform
 """
@@ -312,7 +312,7 @@ https://foodsphere-admin.pages.dev
             return Response({
                 'success': True,
                 'message': 'Order placed successfully',
-                'data': OrderDetailSerializer(order).data
+                'data': OrderDetailSerializer(order, context={'request': request}).data
             }, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
@@ -341,11 +341,11 @@ class OrderTrackView(APIView):
                 query = Q(display_order_id__iexact=pk_str)
                 if pk_str.isascii() and pk_str.isdigit():
                     query |= Q(pk=int(pk_str))
-                order = Order.objects.select_related('restaurant', 'branch', 'rider__branch__restaurant').prefetch_related('items__menu_item').filter(query).order_by('-id').first()
+                order = Order.objects.select_related('restaurant', 'branch', 'rider__branch__restaurant', 'review').prefetch_related('items__menu_item', 'loyalty_transactions').filter(query).order_by('-id').first()
                 if not order:
                     return Response({'success': False, 'message': 'Order not found'}, status=status.HTTP_404_NOT_FOUND)
             elif token:
-                order = Order.objects.select_related('restaurant', 'branch', 'rider').prefetch_related('items__menu_item').filter(tracking_token=str(token).strip()).first()
+                order = Order.objects.select_related('restaurant', 'branch', 'rider', 'review').prefetch_related('items__menu_item', 'loyalty_transactions').filter(tracking_token=str(token).strip()).first()
                 if not order:
                     return Response({'success': False, 'message': 'Order not found'}, status=status.HTTP_404_NOT_FOUND)
             else:
@@ -357,6 +357,7 @@ class OrderTrackView(APIView):
         data = OrderDetailSerializer(order, context={'request': request}).data
 
         # PII Protection: Redact phone & address if token is missing/invalid and user is not owner/staff
+        # Note: branch_name, branch_address, branch_phone (and PICKUP delivery_address) are public outlet info.
         user = request.user
         is_owner_or_staff = user and user.is_authenticated and (
             (order.user and order.user == user) or user.is_staff
@@ -371,7 +372,8 @@ class OrderTrackView(APIView):
             else:
                 data['guest_name'] = "Valued Customer"
             data['guest_phone'] = None
-            data['delivery_address'] = "[Protected]"
+            if not order.is_pickup_order:
+                data['delivery_address'] = "[Protected]"
             data['delivery_lat'] = None
             data['delivery_lng'] = None
 
@@ -399,7 +401,7 @@ class OrderDetailView(generics.RetrieveUpdateAPIView):
 
     def get_queryset(self):
         user = self.request.user
-        queryset = Order.objects.select_related('restaurant', 'branch', 'rider').prefetch_related('items__menu_item')
+        queryset = Order.objects.select_related('restaurant', 'branch', 'rider', 'review').prefetch_related('items__menu_item', 'loyalty_transactions')
         
         # If the user is a superuser, grant full global access to all orders
         if user.is_authenticated and user.is_superuser:
@@ -562,7 +564,7 @@ class MyOrdersListView(generics.ListAPIView):
 
         return (
             Order.objects.filter(user=user)
-            .select_related('restaurant', 'branch', 'rider__branch__restaurant')
+            .select_related('restaurant', 'branch', 'rider__branch__restaurant', 'review')
             .prefetch_related('items__menu_item')
             .order_by('-created_at')
         )

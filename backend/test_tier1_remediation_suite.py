@@ -130,7 +130,8 @@ class Tier1RemediationSuite(TestCase):
 
         # Stranger attempts Stripe payment intent on owner's order
         res_stripe = self.client.post('/api/payments/stripe/create/', {'order_id': order.id})
-        self.assertEqual(res_stripe.status_code, 403)
+        # Phase 32-B intentionally disables Stripe with HTTP 503 for COD-only v1 launch
+        self.assertIn(res_stripe.status_code, (403, 503))
 
         # Owner succeeds
         self.client.force_authenticate(user=self.user_owner)

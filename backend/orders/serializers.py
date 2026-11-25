@@ -463,10 +463,13 @@ class OrderCreateSerializer(serializers.ModelSerializer):
                 br_obj = validated_data.get('branch')
                 br_title = br_obj.name if br_obj else restaurant.name
                 validated_data['delivery_address'] = f"Dine-In (Table #{tbl}) - {br_title}"
-            elif ord_type in ['TAKEAWAY', 'PICKUP'] and (not curr_addr or curr_addr in ['Address Provided via Phone', 'PICKUP AT OUTLET']):
+            elif ord_type in ['TAKEAWAY', 'PICKUP']:
                 br_obj = validated_data.get('branch')
-                br_title = br_obj.name if br_obj else restaurant.name
-                validated_data['delivery_address'] = f"Counter Pickup - {br_title}"
+                if br_obj:
+                    br_addr = (br_obj.address or '').strip()
+                    validated_data['delivery_address'] = f"{br_obj.name} Branch — {br_addr}" if br_addr else f"Counter Pickup - {br_obj.name}"
+                else:
+                    validated_data['delivery_address'] = f"Counter Pickup - {restaurant.name}"
 
             # Coupon discount calculation
             coupon_discount = Decimal('0.00')
@@ -601,44 +604,113 @@ class OrderCreateSerializer(serializers.ModelSerializer):
             return order
 
 
+def _get_order_review(obj):
+    try:
+        return obj.review
+    except Exception:
+        return None
+
+
+def _get_order_items_subtotal(obj) -> Decimal:
+    try:
+        items = list(obj.items.all())
+        if items:
+            return sum((Decimal(str(it.total_price or 0)) for it in items), Decimal('0.00'))
+    except Exception:
+        pass
+    return Decimal(str(obj.subtotal or 0))
+
+
+def _get_order_loyalty_discount(obj) -> Decimal:
+    try:
+        txs = getattr(obj, '_prefetched_objects_cache', {}).get('loyalty_transactions')
+        if txs is None:
+            txs = obj.loyalty_transactions.all()
+        redeemed = sum(
+            abs(int(tx.points))
+            for tx in txs
+            if getattr(tx, 'transaction_type', '') == 'redeemed' and int(tx.points or 0) < 0
+        )
+        return Decimal(redeemed)
+    except Exception:
+        return Decimal('0.00')
+
+
 class OrderListSerializer(serializers.ModelSerializer):
     restaurant_name = serializers.CharField(source='restaurant.name', read_only=True)
     restaurant_logo = serializers.SerializerMethodField()
+    branch_id = serializers.SerializerMethodField()
+    branch_name = serializers.SerializerMethodField()
+    branch_address = serializers.SerializerMethodField()
+    branch_phone = serializers.SerializerMethodField()
     status_label = serializers.SerializerMethodField()
+    has_reviewed = serializers.SerializerMethodField()
+    review_rating = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
-        fields = ('id', 'display_order_id', 'tracking_token', 'restaurant', 'restaurant_name', 'restaurant_logo', 'order_type', 'table_number', 'status', 'status_label', 'total', 'created_at')
-        read_only_fields = ('id', 'display_order_id', 'tracking_token', 'restaurant', 'restaurant_name', 'restaurant_logo', 'order_type', 'table_number', 'status', 'status_label', 'total', 'created_at')
+        fields = (
+            'id', 'display_order_id', 'tracking_token', 'restaurant', 'restaurant_name', 'restaurant_logo',
+            'branch_id', 'branch_name', 'branch_address', 'branch_phone',
+            'order_type', 'table_number', 'status', 'status_label', 'total',
+            'has_reviewed', 'review_rating', 'created_at',
+        )
+        read_only_fields = fields
 
     def get_restaurant_logo(self, obj):
         return build_absolute_image_url(obj.restaurant.logo, self.context)
 
+    def get_branch_id(self, obj):
+        return obj.branch.id if obj.branch else None
+
+    def get_branch_name(self, obj):
+        return obj.branch.name if obj.branch else None
+
+    def get_branch_address(self, obj):
+        return obj.branch.address if obj.branch else None
+
+    def get_branch_phone(self, obj):
+        return obj.branch.phone if obj.branch else None
+
     def get_status_label(self, obj):
         return obj.get_contextual_status_display()
+
+    def get_has_reviewed(self, obj):
+        return _get_order_review(obj) is not None
+
+    def get_review_rating(self, obj):
+        rev = _get_order_review(obj)
+        return rev.rating if rev is not None else None
 
 
 class AdminOrderListSerializer(serializers.ModelSerializer):
     restaurant_name = serializers.CharField(source='restaurant.name', read_only=True)
     branch_name = serializers.SerializerMethodField()
     branch_id = serializers.SerializerMethodField()
+    branch_address = serializers.SerializerMethodField()
+    branch_phone = serializers.SerializerMethodField()
     rider = BranchRiderSerializer(read_only=True)
     rider_id = serializers.PrimaryKeyRelatedField(queryset=BranchRider.objects.all(), source='rider', required=False, allow_null=True)
     items = OrderItemSerializer(many=True, read_only=True)
     status_label = serializers.SerializerMethodField()
+    items_subtotal = serializers.SerializerMethodField()
+    flash_discount = serializers.SerializerMethodField()
+    loyalty_discount = serializers.SerializerMethodField()
+    coupon_discount = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
         fields = (
             'id', 'display_order_id', 'restaurant', 'restaurant_name',
-            'branch_id', 'branch_name',
+            'branch_id', 'branch_name', 'branch_address', 'branch_phone',
             'rider', 'rider_id',
             'guest_name', 'guest_phone',
             'order_type', 'table_number',
             'status', 'status_label', 'payment_method',
             'cod_settled', 'cod_settled_at',
             'delivery_address', 'delivery_lat', 'delivery_lng',
-            'subtotal', 'delivery_fee', 'discount', 'total',
+            'subtotal', 'items_subtotal', 'delivery_fee', 'discount',
+            'flash_discount', 'loyalty_discount', 'coupon_discount', 'total',
             'special_instructions',
             'items',
             'dispatched_at', 'delivered_at',
@@ -652,13 +724,45 @@ class AdminOrderListSerializer(serializers.ModelSerializer):
     def get_branch_id(self, obj):
         return obj.branch.id if obj.branch else None
 
+    def get_branch_address(self, obj):
+        return obj.branch.address if obj.branch else None
+
+    def get_branch_phone(self, obj):
+        return obj.branch.phone if obj.branch else None
+
     def get_status_label(self, obj):
         return obj.get_contextual_status_display()
+
+    def get_items_subtotal(self, obj):
+        return f"{_get_order_items_subtotal(obj):.2f}"
+
+    def get_flash_discount(self, obj):
+        items_sub = _get_order_items_subtotal(obj)
+        val = max(Decimal('0.00'), Decimal(str(obj.subtotal or 0)) - items_sub)
+        return f"{val:.2f}"
+
+    def get_loyalty_discount(self, obj):
+        return f"{_get_order_loyalty_discount(obj):.2f}"
+
+    def get_coupon_discount(self, obj):
+        items_sub = _get_order_items_subtotal(obj)
+        loyalty_disc = _get_order_loyalty_discount(obj)
+        val = max(
+            Decimal('0.00'),
+            items_sub + Decimal(str(obj.delivery_fee or 0)) - Decimal(str(obj.total or 0)) - loyalty_disc,
+        )
+        return f"{val:.2f}"
 
 
 class OrderDetailSerializer(serializers.ModelSerializer):
     items = OrderItemSerializer(many=True, read_only=True)
     restaurant = RestaurantSerializer(read_only=True)
+    restaurant_name = serializers.CharField(source='restaurant.name', read_only=True)
+    restaurant_logo = serializers.SerializerMethodField()
+    branch_id = serializers.SerializerMethodField()
+    branch_name = serializers.SerializerMethodField()
+    branch_address = serializers.SerializerMethodField()
+    branch_phone = serializers.SerializerMethodField()
     rider = BranchRiderSerializer(read_only=True)
     rider_id = serializers.PrimaryKeyRelatedField(
         queryset=BranchRider.objects.all(),
@@ -667,26 +771,88 @@ class OrderDetailSerializer(serializers.ModelSerializer):
         allow_null=True
     )
     status_label = serializers.SerializerMethodField()
+    has_reviewed = serializers.SerializerMethodField()
+    review_rating = serializers.SerializerMethodField()
+    review_comment = serializers.SerializerMethodField()
+    items_subtotal = serializers.SerializerMethodField()
+    flash_discount = serializers.SerializerMethodField()
+    loyalty_discount = serializers.SerializerMethodField()
+    coupon_discount = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
         fields = (
-            'id', 'display_order_id', 'tracking_token', 'restaurant', 'rider', 'rider_id', 'guest_name', 'guest_phone', 'order_type', 'table_number', 'status', 'status_label', 'payment_method',
+            'id', 'display_order_id', 'tracking_token', 'restaurant', 'restaurant_name', 'restaurant_logo',
+            'branch', 'branch_id', 'branch_name', 'branch_address', 'branch_phone',
+            'rider', 'rider_id', 'guest_name', 'guest_phone', 'order_type', 'table_number',
+            'status', 'status_label', 'payment_method',
             'cod_settled', 'cod_settled_at',
-            'delivery_address', 'delivery_lat', 'delivery_lng', 'subtotal', 'delivery_fee',
-            'discount', 'total', 'special_instructions', 'items',
+            'delivery_address', 'delivery_lat', 'delivery_lng',
+            'subtotal', 'items_subtotal', 'delivery_fee', 'discount',
+            'flash_discount', 'loyalty_discount', 'coupon_discount', 'total',
+            'special_instructions', 'items',
+            'has_reviewed', 'review_rating', 'review_comment',
             'dispatched_at', 'delivered_at', 'created_at', 'updated_at'
         )
         read_only_fields = (
-            'id', 'display_order_id', 'tracking_token', 'restaurant',
+            'id', 'display_order_id', 'tracking_token', 'restaurant', 'restaurant_name', 'restaurant_logo',
+            'branch', 'branch_id', 'branch_name', 'branch_address', 'branch_phone',
             'status_label',
-            'subtotal', 'delivery_fee', 'discount', 'total',
+            'subtotal', 'items_subtotal', 'delivery_fee', 'discount',
+            'flash_discount', 'loyalty_discount', 'coupon_discount', 'total',
+            'has_reviewed', 'review_rating', 'review_comment',
             'cod_settled', 'cod_settled_at', 'payment_method',
             'dispatched_at', 'delivered_at', 'created_at', 'updated_at'
         )
 
+    def get_restaurant_logo(self, obj):
+        return build_absolute_image_url(obj.restaurant.logo, self.context)
+
+    def get_branch_id(self, obj):
+        return obj.branch.id if obj.branch else None
+
+    def get_branch_name(self, obj):
+        return obj.branch.name if obj.branch else None
+
+    def get_branch_address(self, obj):
+        return obj.branch.address if obj.branch else None
+
+    def get_branch_phone(self, obj):
+        return obj.branch.phone if obj.branch else None
+
     def get_status_label(self, obj):
         return obj.get_contextual_status_display()
+
+    def get_has_reviewed(self, obj):
+        return _get_order_review(obj) is not None
+
+    def get_review_rating(self, obj):
+        rev = _get_order_review(obj)
+        return rev.rating if rev is not None else None
+
+    def get_review_comment(self, obj):
+        rev = _get_order_review(obj)
+        return rev.comment if rev is not None else None
+
+    def get_items_subtotal(self, obj):
+        return f"{_get_order_items_subtotal(obj):.2f}"
+
+    def get_flash_discount(self, obj):
+        items_sub = _get_order_items_subtotal(obj)
+        val = max(Decimal('0.00'), Decimal(str(obj.subtotal or 0)) - items_sub)
+        return f"{val:.2f}"
+
+    def get_loyalty_discount(self, obj):
+        return f"{_get_order_loyalty_discount(obj):.2f}"
+
+    def get_coupon_discount(self, obj):
+        items_sub = _get_order_items_subtotal(obj)
+        loyalty_disc = _get_order_loyalty_discount(obj)
+        val = max(
+            Decimal('0.00'),
+            items_sub + Decimal(str(obj.delivery_fee or 0)) - Decimal(str(obj.total or 0)) - loyalty_disc,
+        )
+        return f"{val:.2f}"
 
     def validate(self, attrs):
         # State transition validation (lock delivered orders / block invalid cancellations)

@@ -74,8 +74,8 @@ class Command(BaseCommand):
                     'name': "Johar Town",
                     'address': "PIA Road, Hakim Chowk, Johar Town, Lahore",
                     'phone': "0327-4945947",
-                    'latitude': 31.4690,
-                    'longitude': 74.2917,
+                    'latitude': 31.4547,
+                    'longitude': 74.2837,
                     'area_keywords': JOHAR_TOWN_KEYWORDS
                 },
                 {

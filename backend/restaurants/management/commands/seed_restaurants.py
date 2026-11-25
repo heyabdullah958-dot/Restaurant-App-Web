@@ -490,7 +490,7 @@ class Command(BaseCommand):
                 brand_cover = "https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/foodsphere/dineatblue/blue_seafood_platter.png"
                 brand_logo = "https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/foodsphere/dineatblue/logo.png"
             elif slug == 'getafomo':
-                brand_data["name"] = "Get A Fomo"
+                brand_data["name"] = "Fomo"
                 brand_cover = "https://res.cloudinary.com/qodsfm34/image/upload/foodsphere/getafomo/cover.png"
                 brand_logo = "https://res.cloudinary.com/qodsfm34/image/upload/foodsphere/getafomo/logo.png"
             elif slug == 'jushhpk':

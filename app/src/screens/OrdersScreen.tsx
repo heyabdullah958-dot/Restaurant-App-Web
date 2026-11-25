@@ -32,6 +32,19 @@ export default function OrdersScreen() {
   const { myOrders, loading } = useSelector((state: RootState) => state.order);
   const { isAuthenticated, user, loading: userLoading } = useSelector((state: RootState) => state.user);
   const { restaurants } = useSelector((state: RootState) => state.restaurant);
+  const [failedLogos, setFailedLogos] = useState<Record<string, boolean>>({});
+
+  const resolveBrandLogo = React.useCallback((item: any) => {
+    const raw = item?.restaurant_logo || item?.restaurant?.logo;
+    if (raw) return getImageUrl(raw);
+    const matched = restaurants?.find(
+      (r: any) =>
+        (item?.restaurant_id && String(r.id) === String(item.restaurant_id)) ||
+        (item?.restaurant && String(r.id) === String(item.restaurant)) ||
+        (item?.restaurant_name && r.name?.toLowerCase() === String(item.restaurant_name).toLowerCase())
+    );
+    return getImageUrl(matched?.logo);
+  }, [restaurants]);
 
   const resolveBrandName = React.useCallback((item: any) => {
     if (!item) return 'GetFood Restaurant';
@@ -199,7 +212,8 @@ export default function OrdersScreen() {
   };
 
   // Status mapping to colors and human-readable names
-  const getStatusDetails = (status: string) => {
+  const getStatusDetails = (status: string, orderType?: string) => {
+    const isPickup = orderType === 'PICKUP' || orderType === 'TAKEAWAY';
     switch (status?.toLowerCase()) {
       case 'pending':
         return { label: 'Pending', color: COLORS.warning };
@@ -210,9 +224,9 @@ export default function OrdersScreen() {
         return { label: 'Preparing', color: COLORS.secondary };
       case 'out_for_delivery':
       case 'out for delivery':
-        return { label: 'Out for Delivery', color: COLORS.accent };
+        return { label: isPickup ? 'Ready for Pickup' : 'Out for Delivery', color: COLORS.accent };
       case 'delivered':
-        return { label: 'Delivered', color: COLORS.success };
+        return { label: isPickup ? 'Completed / Picked Up' : 'Delivered', color: COLORS.success };
       case 'cancelled':
         return { label: 'Cancelled', color: COLORS.danger };
       default:
@@ -249,60 +263,101 @@ export default function OrdersScreen() {
   const handleReorder = async (orderId: number) => {
     setReorderingId(orderId);
     try {
-      const resultAction = await dispatch(fetchOrderDetails(orderId));
-      if (fetchOrderDetails.fulfilled.match(resultAction)) {
-        const fullOrder = resultAction.payload;
-        const restId = fullOrder.restaurant?.id || fullOrder.restaurant;
+      let reorderData: any = null;
+      try {
+        const res = await api.post(`/orders/${orderId}/reorder/`);
+        reorderData = res?.data || res;
+      } catch (apiErr) {
+        // Fallback to fetchOrderDetails if reorder endpoint returns 404/error
+        const resultAction = await dispatch(fetchOrderDetails(orderId));
+        if (fetchOrderDetails.fulfilled.match(resultAction)) {
+          const fullOrder = resultAction.payload;
+          reorderData = {
+            restaurant_id: fullOrder.restaurant?.id || fullOrder.restaurant,
+            restaurant_name: fullOrder.restaurant?.name || fullOrder.restaurant_name || 'Restaurant',
+            items: (fullOrder.items || []).map((it: any) => ({
+              menu_item_id: it.menu_item,
+              name: it.menu_item_name || 'Menu Item',
+              price: parseFloat(it.unit_price),
+              quantity: it.quantity,
+              image: it.menu_item_image || '',
+              selected_options: it.selected_options || [],
+              special_notes: it.special_notes || '',
+            })),
+            unavailable_items: [],
+          };
+        }
+      }
 
-        showAlert(
-          'Re-order',
-          `Add all items from ${fullOrder.restaurant?.name || 'this order'} to your cart?`,
-          [
-            {
-              text: 'Cancel',
-              style: 'cancel',
-              onPress: () => {
-                setReorderingId(null);
-                hideAlert();
-              },
-            },
-            {
-              text: 'Add to Cart',
-              onPress: () => {
-                fullOrder.items.forEach((item: any) => {
-                  dispatch(
-                    addItemToCart({
-                      item: {
-                        id: item.menu_item,
-                        name: item.menu_item_name || 'Menu Item',
-                        price: parseFloat(item.unit_price),
-                        quantity: item.quantity,
-                        selectedOptions: item.special_notes || null,
-                        image: item.menu_item_image || null,
-                      },
-                      restaurantId: restId,
-                    })
-                  );
-                });
-
-                setReorderingId(null);
-
-                showAlert(
-                  'Added to Cart',
-                  'Items have been successfully added. Go to cart?',
-                  [
-                    { text: 'Keep Browsing', style: 'cancel', onPress: hideAlert },
-                    { text: 'Go to Cart', onPress: () => { hideAlert(); navigation.navigate('Cart'); } },
-                  ]
-                );
-              },
-            },
-          ]
-        );
-      } else {
+      if (!reorderData || !reorderData.items) {
         setReorderingId(null);
         showAlert('Error', 'Failed to retrieve order items.');
+        return;
       }
+
+      const restId = reorderData.restaurant_id;
+      const restName = reorderData.restaurant_name || 'this order';
+      const availableItems = reorderData.items || [];
+      const unavailableItems = reorderData.unavailable_items || [];
+
+      if (availableItems.length === 0) {
+        setReorderingId(null);
+        showAlert('Items Unavailable', 'All items from this order are currently out of stock or unavailable.');
+        return;
+      }
+
+      let promptMsg = `Add ${availableItems.length} item${availableItems.length > 1 ? 's' : ''} from ${restName} to your cart?`;
+      if (unavailableItems.length > 0) {
+        const unavailNames = unavailableItems.map((u: any) => u.name).join(', ');
+        promptMsg += `\n\nNote: ${unavailNames} is currently out of stock and will be skipped.`;
+      }
+
+      showAlert(
+        'Re-order',
+        promptMsg,
+        [
+          {
+            text: 'Cancel',
+            style: 'cancel',
+            onPress: () => {
+              setReorderingId(null);
+              hideAlert();
+            },
+          },
+          {
+            text: 'Add to Cart',
+            onPress: () => {
+              availableItems.forEach((item: any) => {
+                dispatch(
+                  addItemToCart({
+                    item: {
+                      id: item.menu_item_id,
+                      name: item.name || 'Menu Item',
+                      price: parseFloat(item.price),
+                      quantity: item.quantity,
+                      selectedOptions: item.selected_options || [],
+                      special_notes: item.special_notes || '',
+                      image: item.image || null,
+                    },
+                    restaurantId: restId,
+                  })
+                );
+              });
+
+              setReorderingId(null);
+
+              showAlert(
+                'Added to Cart',
+                'Items have been successfully added. Go to cart?',
+                [
+                  { text: 'Keep Browsing', style: 'cancel', onPress: hideAlert },
+                  { text: 'Go to Cart', onPress: () => { hideAlert(); navigation.navigate('Cart'); } },
+                ]
+              );
+            },
+          },
+        ]
+      );
     } catch (err) {
       setReorderingId(null);
       showAlert('Error', 'Something went wrong while re-ordering.');
@@ -311,19 +366,27 @@ export default function OrdersScreen() {
 
   const renderOrderItem = ({ item }: { item: any }) => {
     if (!item) return null;
-    const statusInfo = getStatusDetails(item?.status);
-    const logoUrl = getImageUrl(item?.restaurant_logo);
+    const statusInfo = getStatusDetails(item?.status, item?.order_type);
+    const logoUrl = resolveBrandLogo(item);
+    const logoKey = String(item?.id || item?.display_order_id || 'order');
+    const showLogoImage = Boolean(logoUrl) && !failedLogos[logoKey];
+    const isPickup = item?.order_type === 'PICKUP' || item?.order_type === 'TAKEAWAY';
+    const isRated = Boolean(item?.has_reviewed);
 
     return (
       <View style={styles.orderCard}>
         {/* Card Header info */}
         <View style={styles.cardHeader}>
           <View style={styles.restaurantRow}>
-            {logoUrl ? (
-              <Image source={{ uri: logoUrl }} style={styles.restaurantLogo} />
+            {showLogoImage && logoUrl ? (
+              <Image
+                source={{ uri: logoUrl }}
+                style={styles.restaurantLogo}
+                onError={() => setFailedLogos(prev => ({ ...prev, [logoKey]: true }))}
+              />
             ) : (
               <View style={[styles.restaurantLogo, styles.restaurantLogoPlaceholder]}>
-                <Ionicons name="restaurant" size={16} color={COLORS.primary} />
+                <Ionicons name="storefront-outline" size={16} color={COLORS.primary} />
               </View>
             )}
             <View style={styles.restaurantMeta}>
@@ -342,7 +405,23 @@ export default function OrdersScreen() {
 
         {/* Card Price/Total info */}
         <View style={styles.cardBody}>
-          <Text style={styles.orderNum}>Order {item?.display_order_id || `#${item?.id}`}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Text style={styles.orderNum}>Order {item?.display_order_id || `#${item?.id}`}</Text>
+            <View style={{
+              backgroundColor: item.order_type === 'DINE_IN' ? '#EDE9FE' : (item.order_type === 'PICKUP' || item.order_type === 'TAKEAWAY') ? '#FEF3C7' : '#E0F2FE',
+              paddingHorizontal: 6,
+              paddingVertical: 2,
+              borderRadius: 4,
+            }}>
+              <Text style={{
+                fontSize: 10,
+                fontWeight: '700',
+                color: item.order_type === 'DINE_IN' ? '#6D28D9' : (item.order_type === 'PICKUP' || item.order_type === 'TAKEAWAY') ? '#B45309' : '#0369A1',
+              }}>
+                {item.order_type === 'DINE_IN' ? '🍽️ DINE-IN' : (item.order_type === 'PICKUP' || item.order_type === 'TAKEAWAY') ? '🛍️ PICKUP' : '🛵 DELIVERY'}
+              </Text>
+            </View>
+          </View>
           <Text style={styles.orderAmount}>Rs. {parseFloat(item?.total || 0).toFixed(2)}</Text>
         </View>
 
@@ -350,7 +429,11 @@ export default function OrdersScreen() {
         <View style={styles.cardActions}>
           <TouchableOpacity activeOpacity={0.75}
             style={styles.detailBtn}
-            onPress={() => navigation.navigate('Tracking', { orderId: item.display_order_id || item.id, trackingToken: item.tracking_token })}
+            onPress={() => navigation.navigate('Tracking', {
+              orderId: item.id,
+              displayOrderId: item.display_order_id || String(item.id),
+              trackingToken: item.tracking_token,
+            })}
           >
             <Ionicons name="information-circle-outline" size={18} color={COLORS.dark} />
             <Text style={styles.detailBtnText}>Details</Text>
@@ -359,15 +442,30 @@ export default function OrdersScreen() {
           {item.status?.toLowerCase() !== 'delivered' ? (
             <TouchableOpacity activeOpacity={0.75}
               style={[styles.trackBtn]}
-              onPress={() => navigation.navigate('Tracking', { orderId: item.display_order_id || item.id, trackingToken: item.tracking_token })}
+              onPress={() => navigation.navigate('Tracking', {
+                orderId: item.id,
+                displayOrderId: item.display_order_id || String(item.id),
+                trackingToken: item.tracking_token,
+              })}
             >
-              <Ionicons name="bicycle-outline" size={18} color={COLORS.primary} />
+              <Ionicons name={isPickup ? 'bag-check-outline' : 'bicycle-outline'} size={18} color={COLORS.primary} />
               <Text style={styles.trackBtnText}>Track</Text>
             </TouchableOpacity>
+          ) : isRated ? (
+            <View
+              style={[styles.trackBtn, { borderColor: '#bbf7d0', backgroundColor: '#f0fdf4' }]}
+            >
+              <Ionicons name="checkmark-circle" size={16} color="#16a34a" />
+              <Text style={[styles.trackBtnText, { color: '#16a34a', fontWeight: '700' }]}>Rated</Text>
+            </View>
           ) : (
             <TouchableOpacity activeOpacity={0.75}
               style={[styles.trackBtn, { borderColor: '#f59e0b', backgroundColor: '#fffbeb' }]}
-              onPress={() => navigation.navigate('Tracking', { orderId: item.display_order_id || item.id, trackingToken: item.tracking_token })}
+              onPress={() => navigation.navigate('Tracking', {
+                orderId: item.id,
+                displayOrderId: item.display_order_id || String(item.id),
+                trackingToken: item.tracking_token,
+              })}
             >
               <Ionicons name="star" size={16} color="#d97706" />
               <Text style={[styles.trackBtnText, { color: '#d97706', fontWeight: '700' }]}>Rate</Text>

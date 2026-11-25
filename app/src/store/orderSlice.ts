@@ -1,7 +1,7 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import api from '../services/api';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { guestLogin, loginUser, registerUser, logoutUser, sessionExpired } from './userSlice';
+import { guestLogin, loginUser, googleLoginUser, registerUser, logoutUser, sessionExpired, deleteAccount } from './userSlice';
 import type { RootState } from './index';
 
 export const placeOrder = createAsyncThunk(
@@ -382,13 +382,23 @@ const mergeMonotonicOrder = (existing: any, incoming: any) => {
   if (String(existing.id) === String(incoming.id)) {
     const prevRank = getStatusRank(existing.status);
     const nextRank = getStatusRank(incoming.status);
-    // Prevent rollback to a lower status rank unless order is cancelled
-    if (nextRank >= 0 && nextRank < prevRank) {
-      return {
-        ...incoming,
-        status: existing.status,
-      };
-    }
+    const preservedStatus =
+      nextRank >= 0 && nextRank < prevRank ? existing.status : incoming.status;
+    return {
+      ...incoming,
+      status: preservedStatus,
+      restaurant_logo:
+        incoming.restaurant_logo ||
+        incoming.restaurant?.logo ||
+        existing.restaurant_logo,
+      restaurant_name:
+        incoming.restaurant_name ||
+        incoming.restaurant?.name ||
+        existing.restaurant_name,
+      has_reviewed: Boolean(existing.has_reviewed || incoming.has_reviewed),
+      review_rating: incoming.review_rating ?? existing.review_rating ?? null,
+      review_comment: incoming.review_comment ?? existing.review_comment ?? null,
+    };
   }
   return incoming;
 };
@@ -418,6 +428,34 @@ const orderSlice = createSlice({
       state.loading = false;
       state.error = null;
     },
+    markOrderReviewed(
+      state,
+      action: { payload: { orderId: number | string; displayOrderId?: string; rating: number; comment?: string } }
+    ) {
+      const { orderId, displayOrderId, rating, comment } = action.payload;
+      const matches = (o: any) =>
+        o &&
+        (String(o.id) === String(orderId) ||
+          (displayOrderId && o.display_order_id === displayOrderId));
+      if (matches(state.currentOrder)) {
+        state.currentOrder = {
+          ...state.currentOrder,
+          has_reviewed: true,
+          review_rating: rating,
+          review_comment: comment ?? state.currentOrder.review_comment ?? '',
+        };
+      }
+      state.myOrders = state.myOrders.map((o: any) =>
+        matches(o)
+          ? {
+              ...o,
+              has_reviewed: true,
+              review_rating: rating,
+              review_comment: comment ?? o.review_comment ?? '',
+            }
+          : o
+      );
+    },
   },
   extraReducers: (builder) => {
     builder
@@ -432,6 +470,10 @@ const orderSlice = createSlice({
         state.activeOrder = null;
         // Note: myOrders intentionally NOT cleared here — cleared in loginUser.fulfilled below
       })
+      .addCase(googleLoginUser.pending, (state) => {
+        state.currentOrder = null;
+        state.activeOrder = null;
+      })
       .addCase(registerUser.pending, (state) => {
         state.currentOrder = null;
         state.activeOrder = null;
@@ -442,6 +484,11 @@ const orderSlice = createSlice({
       // login request is in-flight, and security is maintained because old orders are purged the
       // instant the new account token is confirmed (before fetchMyOrders runs for the new user).
       .addCase(loginUser.fulfilled, (state) => {
+        state.myOrders = [];
+        state.currentOrder = null;
+        state.activeOrder = null;
+      })
+      .addCase(googleLoginUser.fulfilled, (state) => {
         state.myOrders = [];
         state.currentOrder = null;
         state.activeOrder = null;
@@ -477,6 +524,11 @@ const orderSlice = createSlice({
         state.activeOrder = null;
       })
       .addCase('user/sessionExpired', (state) => {
+        state.myOrders = [];
+        state.currentOrder = null;
+        state.activeOrder = null;
+      })
+      .addCase(deleteAccount.fulfilled, (state) => {
         state.myOrders = [];
         state.currentOrder = null;
         state.activeOrder = null;
@@ -593,5 +645,5 @@ const orderSlice = createSlice({
   },
 });
 
-export const { clearCurrentOrder, clearActiveOrder, resetOrders } = orderSlice.actions;
+export const { clearCurrentOrder, clearActiveOrder, resetOrders, markOrderReviewed } = orderSlice.actions;
 export default orderSlice.reducer;
