@@ -10,19 +10,21 @@ import {
   KeyboardAvoidingView,
   Platform,
   Modal,
-  Switch,
   Linking,
   Image,
 } from 'react-native';
+import Constants from 'expo-constants';
 import * as Location from 'expo-location';
 import { useDispatch, useSelector } from 'react-redux';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, FONTS, SPACING, SHADOWS, RADIUS } from '../theme';
 import { AppDispatch, RootState } from '../store';
-import { logoutUser, updateProfile, updateUserProfile } from '../store/userSlice';
+import { logoutUser, deleteAccount, updateProfile, updateUserProfile } from '../store/userSlice';
 import { StatusBar } from 'expo-status-bar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import CustomAlertModal from '../components/CustomAlertModal';
+
+const SUPPORT_EMAIL = 'support@getfoodpk.com';
 
 export default function ProfileScreen({ navigation }: { navigation: any }) {
   const dispatch = useDispatch<AppDispatch>();
@@ -50,12 +52,6 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
 
   // Validation Errors
   const [errors, setErrors] = useState<{ [key: string]: string }>({});
-
-  // Notification Prefs State
-  const [showNotificationsModal, setShowNotificationsModal] = useState(false);
-  const [pushEnabled, setPushEnabled] = useState(true);
-  const [emailEnabled, setEmailEnabled] = useState(true);
-  const [smsEnabled, setSmsEnabled] = useState(false);
 
   // Customer Support State
   const [showSupportModal, setShowSupportModal] = useState(false);
@@ -153,6 +149,28 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
           onPress: async () => {
             await dispatch(logoutUser());
             showAlert('Logged Out', 'You have been logged out. You can continue browsing as a guest.');
+          },
+        },
+      ]
+    );
+  };
+
+  const handleDeleteAccount = () => {
+    showAlert(
+      'Delete Account',
+      'Permanently delete your GetFood account? Your profile, saved details, and loyalty points will be removed permanently. Past order receipts remain anonymized for restaurant accounting.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete Permanently',
+          style: 'destructive',
+          onPress: async () => {
+            const res = await dispatch(deleteAccount());
+            if (deleteAccount.fulfilled.match(res)) {
+              showAlert('Account Deleted', 'Your GetFood account has been permanently deleted.');
+            } else {
+              showAlert('Error', (res.payload as string) || 'Failed to delete account. Please try again.');
+            }
           },
         },
       ]
@@ -299,7 +317,7 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
                   <View style={[styles.actionIconCircle, { backgroundColor: 'rgba(233, 65, 36, 0.08)' }]}>
                     <Ionicons name="headset-outline" size={20} color={COLORS.primary} />
                   </View>
-                  <Text style={styles.actionLabel}>Customer Support & Hotline</Text>
+                  <Text style={styles.actionLabel}>Customer Support</Text>
                 </View>
                 <Ionicons name="chevron-forward" size={18} color={COLORS.gray} />
               </TouchableOpacity>
@@ -307,7 +325,7 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
               <TouchableOpacity
                 activeOpacity={0.75}
                 style={styles.actionItem}
-                onPress={() => handleOpenLegal('https://foodsphere-admin.pages.dev/privacy-policy.html', 'Privacy Policy')}
+                onPress={() => handleOpenLegal('https://admin.getfoodpk.com/privacy-policy', 'Privacy Policy')}
               >
                 <View style={styles.actionLeft}>
                   <View style={[styles.actionIconCircle, { backgroundColor: 'rgba(33, 150, 243, 0.08)' }]}>
@@ -321,7 +339,7 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
               <TouchableOpacity
                 activeOpacity={0.75}
                 style={[styles.actionItem, { borderBottomWidth: 0 }]}
-                onPress={() => handleOpenLegal('https://foodsphere-admin.pages.dev/terms-of-service.html', 'Terms of Service')}
+                onPress={() => handleOpenLegal('https://admin.getfoodpk.com/terms-of-service', 'Terms of Service')}
               >
                 <View style={styles.actionLeft}>
                   <View style={[styles.actionIconCircle, { backgroundColor: 'rgba(76, 175, 80, 0.08)' }]}>
@@ -335,7 +353,9 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
 
             {/* App Branding Footer */}
             <View style={styles.appFooter}>
-              <Text style={styles.appFooterText}>GetFood v1.0.4 • Unified Dining Platform</Text>
+              <Text style={styles.appFooterText}>
+                GetFood v{Constants.expoConfig?.version || '1.0.7'} • Unified Dining Platform
+              </Text>
               <Text style={styles.appFooterSubtext}>One App · Four Unique Dining Experiences</Text>
             </View>
           </>
@@ -350,14 +370,6 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
                 <View style={styles.avatar}>
                   <Text style={styles.avatarText}>{getInitials()}</Text>
                 </View>
-                {/* Camera icon overlay */}
-                <TouchableOpacity
-                  activeOpacity={0.75}
-                  style={styles.cameraOverlay}
-                  onPress={() => showAlert('Coming Soon', 'Profile photo upload will be available soon!')}
-                >
-                  <Ionicons name="camera" size={14} color={COLORS.white} />
-                </TouchableOpacity>
               </View>
 
               <Text style={styles.userName}>{user?.username || user?.name || 'Customer'}</Text>
@@ -528,7 +540,11 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
               <TouchableOpacity
                 activeOpacity={0.75}
                 style={styles.actionItem}
-                onPress={() => setShowNotificationsModal(true)}
+                onPress={() => {
+                  Linking.openSettings().catch(() => {
+                    showAlert('Settings Unavailable', 'Please manage GetFood notification permissions in your device Settings.');
+                  });
+                }}
               >
                 <View style={styles.actionLeft}>
                   <View style={[styles.actionIconCircle, { backgroundColor: 'rgba(156, 39, 176, 0.08)' }]}>
@@ -556,7 +572,7 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
               <TouchableOpacity
                 activeOpacity={0.75}
                 style={styles.actionItem}
-                onPress={() => handleOpenLegal('https://foodsphere-admin.pages.dev/privacy-policy.html', 'Privacy Policy')}
+                onPress={() => handleOpenLegal('https://admin.getfoodpk.com/privacy-policy', 'Privacy Policy')}
               >
                 <View style={styles.actionLeft}>
                   <View style={[styles.actionIconCircle, { backgroundColor: 'rgba(33, 150, 243, 0.08)' }]}>
@@ -570,7 +586,7 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
               <TouchableOpacity
                 activeOpacity={0.75}
                 style={styles.actionItem}
-                onPress={() => handleOpenLegal('https://foodsphere-admin.pages.dev/terms-of-service.html', 'Terms of Service')}
+                onPress={() => handleOpenLegal('https://admin.getfoodpk.com/terms-of-service', 'Terms of Service')}
               >
                 <View style={styles.actionLeft}>
                   <View style={[styles.actionIconCircle, { backgroundColor: 'rgba(76, 175, 80, 0.08)' }]}>
@@ -584,7 +600,7 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
               {/* Logout Button (Authenticated Only) */}
               <TouchableOpacity
                 activeOpacity={0.75}
-                style={[styles.actionItem, styles.logoutItem]}
+                style={styles.actionItem}
                 onPress={handleLogout}
               >
                 <View style={styles.actionLeft}>
@@ -595,80 +611,25 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
                 </View>
                 <Ionicons name="chevron-forward" size={18} color={COLORS.danger} />
               </TouchableOpacity>
+
+              {/* Delete Account Button (Play Store Compliance — Authenticated Only) */}
+              <TouchableOpacity
+                activeOpacity={0.75}
+                style={[styles.actionItem, styles.logoutItem]}
+                onPress={handleDeleteAccount}
+              >
+                <View style={styles.actionLeft}>
+                  <View style={[styles.actionIconCircle, { backgroundColor: 'rgba(229, 57, 53, 0.12)' }]}>
+                    <Ionicons name="trash-outline" size={20} color={COLORS.danger} />
+                  </View>
+                  <Text style={[styles.actionLabel, { color: COLORS.danger, fontWeight: '700' }]}>Delete Account</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={COLORS.danger} />
+              </TouchableOpacity>
             </View>
           </>
         )}
       </ScrollView>
-
-      {/* Notification Preferences Modal */}
-      <Modal
-        visible={showNotificationsModal}
-        animationType="slide"
-        transparent={true}
-        onRequestClose={() => setShowNotificationsModal(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, SHADOWS.medium]}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Notification Settings</Text>
-              <TouchableOpacity activeOpacity={0.75} onPress={() => setShowNotificationsModal(false)}>
-                <Ionicons name="close" size={24} color={COLORS.dark} />
-              </TouchableOpacity>
-            </View>
-            
-            <View style={styles.modalBody}>
-              <View style={styles.toggleRow}>
-                <View style={styles.toggleTextContainer}>
-                  <Text style={styles.toggleTitle}>Push Notifications</Text>
-                  <Text style={styles.toggleDesc}>Receive updates on your active orders</Text>
-                </View>
-                <Switch
-                  value={pushEnabled}
-                  onValueChange={setPushEnabled}
-                  trackColor={{ false: COLORS.lightGray, true: COLORS.primary }}
-                  thumbColor={Platform.OS === 'android' ? COLORS.white : undefined}
-                />
-              </View>
-
-              <View style={styles.toggleRow}>
-                <View style={styles.toggleTextContainer}>
-                  <Text style={styles.toggleTitle}>Email Notifications</Text>
-                  <Text style={styles.toggleDesc}>Receive receipts and promotional offers</Text>
-                </View>
-                <Switch
-                  value={emailEnabled}
-                  onValueChange={setEmailEnabled}
-                  trackColor={{ false: COLORS.lightGray, true: COLORS.primary }}
-                  thumbColor={Platform.OS === 'android' ? COLORS.white : undefined}
-                />
-              </View>
-
-              <View style={styles.toggleRow}>
-                <View style={styles.toggleTextContainer}>
-                  <Text style={styles.toggleTitle}>SMS Updates</Text>
-                  <Text style={styles.toggleDesc}>Get direct carrier status texts</Text>
-                </View>
-                <Switch
-                  value={smsEnabled}
-                  onValueChange={setSmsEnabled}
-                  trackColor={{ false: COLORS.lightGray, true: COLORS.primary }}
-                  thumbColor={Platform.OS === 'android' ? COLORS.white : undefined}
-                />
-              </View>
-
-              <TouchableOpacity activeOpacity={0.9}
-                style={styles.modalSaveBtn}
-                onPress={() => {
-                  setShowNotificationsModal(false);
-                  showAlert('Preferences Saved', 'Your notification preferences have been successfully updated.');
-                }}
-              >
-                <Text style={styles.modalSaveBtnText}>Save Preferences</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
 
       {/* Customer Support Modal */}
       <Modal
@@ -688,36 +649,15 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
             
             <View style={styles.modalBody}>
               <Text style={styles.supportIntro}>
-                Need help with an order or have a general inquiry? Choose a contact channel below to connect with us instantly.
+                Need help with an order, account, or general inquiry? Send us an email and our support team will get back to you promptly.
               </Text>
 
               <TouchableOpacity activeOpacity={0.75}
-                style={styles.supportOption}
+                style={[styles.supportOption, styles.supportOptionSingle]}
                 onPress={() => {
                   setShowSupportModal(false);
-                  Linking.openURL('tel:+923001234567').catch(() => {
-                    showAlert('Dialer Error', 'Could not launch dialer. Please call +92 300 1234567 directly.');
-                  });
-                }}
-              >
-                <View style={styles.supportOptionLeft}>
-                  <View style={[styles.supportIconBg, { backgroundColor: 'rgba(76, 175, 80, 0.1)' }]}>
-                    <Ionicons name="call" size={22} color="#4CAF50" />
-                  </View>
-                  <View>
-                    <Text style={styles.supportOptionTitle}>Call Hotline</Text>
-                    <Text style={styles.supportOptionDesc}>Talk to our support agent directly</Text>
-                  </View>
-                </View>
-                <Ionicons name="chevron-forward" size={18} color={COLORS.gray} />
-              </TouchableOpacity>
-
-              <TouchableOpacity activeOpacity={0.75}
-                style={styles.supportOption}
-                onPress={() => {
-                  setShowSupportModal(false);
-                  Linking.openURL('mailto:support@getfood.pk?subject=GetFood Inquiry').catch(() => {
-                    showAlert('Email Error', 'Could not open mail client. Please contact support@getfood.pk.');
+                  Linking.openURL(`mailto:${SUPPORT_EMAIL}?subject=GetFood%20App%20Support`).catch(() => {
+                    showAlert('Email Support', `Could not open your mail app. Please email us directly at ${SUPPORT_EMAIL}.`);
                   });
                 }}
               >
@@ -727,26 +667,7 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
                   </View>
                   <View>
                     <Text style={styles.supportOptionTitle}>Email Support</Text>
-                    <Text style={styles.supportOptionDesc}>Send us a detailed message</Text>
-                  </View>
-                </View>
-                <Ionicons name="chevron-forward" size={18} color={COLORS.gray} />
-              </TouchableOpacity>
-
-              <TouchableOpacity activeOpacity={0.75}
-                style={styles.supportOption}
-                onPress={() => {
-                  setShowSupportModal(false);
-                  showAlert('Live Chat', 'Our Live Chat feature is coming soon! In the meantime, please call or email us.');
-                }}
-              >
-                <View style={styles.supportOptionLeft}>
-                  <View style={[styles.supportIconBg, { backgroundColor: 'rgba(255, 87, 34, 0.1)' }]}>
-                    <Ionicons name="chatbubbles" size={22} color={COLORS.primary} />
-                  </View>
-                  <View>
-                    <Text style={styles.supportOptionTitle}>Live Chat</Text>
-                    <Text style={styles.supportOptionDesc}>Chat with us in real-time (Coming Soon)</Text>
+                    <Text style={styles.supportOptionDesc}>{SUPPORT_EMAIL}</Text>
                   </View>
                 </View>
                 <Ionicons name="chevron-forward" size={18} color={COLORS.gray} />
@@ -1128,6 +1049,15 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.lightGray,
+  },
+  supportOptionSingle: {
+    borderBottomWidth: 0,
+    backgroundColor: COLORS.light,
+    borderRadius: 14,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 16,
+    borderWidth: 1,
+    borderColor: COLORS.lightGray,
   },
   supportOptionLeft: {
     flexDirection: 'row',
