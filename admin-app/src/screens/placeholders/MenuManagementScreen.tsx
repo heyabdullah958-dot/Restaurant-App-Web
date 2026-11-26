@@ -1,9 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
   StyleSheet,
-  SafeAreaView,
   StatusBar,
   ScrollView,
   FlatList,
@@ -16,7 +15,9 @@ import {
   RefreshControl,
   Alert,
   Platform,
+  KeyboardAvoidingView,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { COLORS, SPACING, RADIUS, SHADOWS } from '../../theme';
 import { useAppDispatch, useAppSelector } from '../../store';
@@ -31,14 +32,27 @@ import {
   setSelectedBrand,
   setSearchTerm,
 } from '../../store/menuSlice';
-import { MenuCategoryData, MenuItemData, getFullImageUrl } from '../../services/api';
+import {
+  MenuCategoryData,
+  MenuItemData,
+  fetchRestaurants,
+  getFullImageUrl,
+} from '../../services/api';
 import { LoadingState, ErrorState, EmptyState } from '../../components/ui';
 
-const BRAND_LIST = [
-  { id: 3, name: 'Jushh PK', slug: 'jushhpk', icon: '🍔' },
-  { id: 4, name: 'Tandoori Stop', slug: 'tandooristoppk', icon: '🫓' },
-  { id: 7, name: 'Get A Fomo', slug: 'getafomo', icon: '☕' },
-];
+const formatBrandName = (name?: string, slug?: string): string => {
+  if (slug === 'dineatblue' || /dine\s*at\s*blue/i.test(name || '')) return 'Blue';
+  return name || 'Brand';
+};
+
+const getBrandEmoji = (slug?: string, cuisineType?: string): string => {
+  const key = `${slug || ''} ${cuisineType || ''}`.toLowerCase();
+  if (key.includes('jush') || key.includes('burger') || key.includes('doner')) return '🍔';
+  if (key.includes('tandoori') || key.includes('bbq') || key.includes('desi')) return '🫓';
+  if (key.includes('blue') || key.includes('seafood') || key.includes('fish')) return '🐟';
+  if (key.includes('fomo') || key.includes('coffee') || key.includes('cafe')) return '☕';
+  return '🍽️';
+};
 
 const getFallbackEmoji = (itemName: string, categoryName: string): string => {
   const name = (itemName + ' ' + categoryName).toLowerCase();
@@ -53,10 +67,61 @@ const getFallbackEmoji = (itemName: string, categoryName: string): string => {
   return '🍽️';
 };
 
+const optimizeCloudinaryThumb = (url?: string | null, width = 240): string => {
+  if (!url || typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.includes('unsplash.com')) return '';
+  if (!trimmed.includes('cloudinary.com')) return trimmed;
+  if (trimmed.includes('/f_auto,q_auto,w_')) {
+    return trimmed.replace(/\/f_auto,q_auto,w_\d+\//, `/f_auto,q_auto,w_${width}/`);
+  }
+  if (trimmed.includes('/image/upload/')) {
+    return trimmed.replace('/image/upload/', `/image/upload/f_auto,q_auto,w_${width}/`);
+  }
+  return trimmed;
+};
+
+const ADMIN_EXACT_FALLBACKS: Record<string, Record<string, string>> = {
+  jushhpk: {
+    'turkish doner': 'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_240/menu_items/chicken_turkish_doner.jpg',
+    'dubai shawaya': 'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_240/menu_items/half_dubai_shawaya.jpg',
+  },
+  tandooristoppk: {
+    'peri peri chicken sajji': 'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_240/menu_items/ts_1300_IMG_7587.JPG_iyvbn9',
+    'traditional chicken sajji': 'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_240/menu_items/ts_1297_IMG_7587.JPG_s9a0wa',
+    'malai boti (per kg)': 'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_240/menu_items/ts_1309_IMG_7584.JPG_sxoyyb',
+    'seekh kabab (per kg)': 'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_240/menu_items/ts_1313_IMG_7578.JPG_cilvdf',
+    'tikka boti (per kg)': 'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_240/menu_items/ts_1311_IMG_7583.JPG_khkxj9',
+  },
+};
+
+const resolveAdminThumbUrl = (item: MenuItemData, brandKey: string): string => {
+  const raw = getFullImageUrl(item.image_url || item.image);
+  const cleanRaw = optimizeCloudinaryThumb(raw, 240);
+  if (cleanRaw) return cleanRaw;
+
+  const k = String(brandKey || '').toLowerCase();
+  const slug = k === '3' || k.includes('jush')
+    ? 'jushhpk'
+    : k === '4' || k.includes('tandoori')
+    ? 'tandooristoppk'
+    : k === '2' || k.includes('blue')
+    ? 'dineatblue'
+    : k === '7' || k.includes('fomo')
+    ? 'getafomo'
+    : k;
+  const itemKey = (item.name || '').trim().toLowerCase();
+  if (slug && ADMIN_EXACT_FALLBACKS[slug]?.[itemKey]) {
+    return ADMIN_EXACT_FALLBACKS[slug][itemKey];
+  }
+  return '';
+};
+
 // ─── Memoized MenuItemCard for 60fps rendering ──────────────────────────────
 const MenuItemCard = React.memo<{
   item: MenuItemData;
   catName: string;
+  brandKey: string;
   isSuper: boolean;
   themeCard: string;
   themeBorder: string;
@@ -66,27 +131,53 @@ const MenuItemCard = React.memo<{
   onToggleStock: (item: MenuItemData) => void;
   onEdit: (item: MenuItemData) => void;
   onDelete: (id: number, name: string) => void;
-}>(({ item, catName, isSuper, themeCard, themeBorder, themeText, themeAccent, themeMuted, onToggleStock, onEdit, onDelete }) => {
+}>(({ item, catName, brandKey, isSuper, themeCard, themeBorder, themeText, themeAccent, themeMuted, onToggleStock, onEdit, onDelete }) => {
   const fallbackEmoji = getFallbackEmoji(item.name, catName);
-  const imageUrl = getFullImageUrl(item.image_url || item.image);
+  const imageUrl = resolveAdminThumbUrl(item, brandKey);
+  const [imgError, setImgError] = useState(false);
+  const [imgLoaded, setImgLoaded] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+    setImgLoaded(false);
+  }, [imageUrl]);
+
+  const parsedPrice = Number(item.price);
+  const priceDisplay = Number.isFinite(parsedPrice) ? parsedPrice.toLocaleString() : item.price;
 
   return (
     <View style={[styles.itemCard, { backgroundColor: themeCard, borderColor: themeBorder }]}>
-      <View style={styles.imageBox}>
-        {imageUrl ? (
-          <Image source={{ uri: imageUrl }} style={styles.itemImage} resizeMode="cover" />
-        ) : (
+      <View
+        style={[
+          styles.imageBox,
+          {
+            backgroundColor: isSuper ? '#0F172A' : '#FFF7ED',
+            borderColor: isSuper ? '#334155' : '#FED7AA',
+            borderWidth: 1,
+          },
+        ]}
+      >
+        <View style={[StyleSheet.absoluteFill, styles.placeholderLayer]}>
           <Text style={styles.fallbackEmoji}>{fallbackEmoji}</Text>
-        )}
+        </View>
+        {imageUrl && !imgError ? (
+          <Image
+            source={{ uri: imageUrl }}
+            style={[StyleSheet.absoluteFill, styles.itemImage, { opacity: imgLoaded ? 1 : 0 }]}
+            resizeMode="cover"
+            onLoad={() => setImgLoaded(true)}
+            onError={() => setImgError(true)}
+          />
+        ) : null}
       </View>
 
       <View style={styles.itemDetails}>
-        <View style={styles.titlePriceRow}>
-          <Text style={[styles.itemName, { color: themeText }]} numberOfLines={1}>{item.name}</Text>
-          <Text style={[styles.itemPrice, { color: themeAccent }]}>
-            Rs. {parseFloat(item.price).toLocaleString()}
-          </Text>
-        </View>
+        <Text style={[styles.itemName, { color: themeText }]} numberOfLines={2} ellipsizeMode="tail">
+          {item.name}
+        </Text>
+        <Text style={[styles.itemPrice, { color: themeAccent }]}>
+          Rs. {priceDisplay}
+        </Text>
 
         {item.description ? (
           <Text style={[styles.itemDescription, { color: themeMuted }]} numberOfLines={2}>
@@ -96,40 +187,40 @@ const MenuItemCard = React.memo<{
       </View>
 
       <View style={styles.itemActionCol}>
-        {!isSuper ? (
-          <View style={styles.toggleContainer}>
-            <View
+        <View style={styles.toggleContainer}>
+          <View
+            style={[
+              styles.stockBadge,
+              { backgroundColor: item.is_available ? COLORS.successLight : COLORS.dangerLight },
+            ]}
+          >
+            <Text
               style={[
-                styles.stockBadge,
-                { backgroundColor: item.is_available ? COLORS.successLight : COLORS.dangerLight },
+                styles.stockLabel,
+                { color: item.is_available ? COLORS.successDark : COLORS.danger },
               ]}
             >
-              <Text
-                style={[
-                  styles.stockLabel,
-                  { color: item.is_available ? COLORS.successDark : COLORS.danger },
-                ]}
-              >
-                {item.is_available ? 'In Stock' : 'Out'}
-              </Text>
-            </View>
-            <Switch
-              value={item.is_available}
-              onValueChange={() => onToggleStock(item)}
-              trackColor={{ false: COLORS.neutral300, true: 'rgba(16, 185, 129, 0.4)' }}
-              thumbColor={item.is_available ? COLORS.success : COLORS.neutral500}
-            />
+              {item.is_available ? 'In Stock' : 'Out'}
+            </Text>
           </View>
-        ) : (
-          <View style={styles.superActionRow}>
-            <TouchableOpacity style={styles.editBtn} onPress={() => onEdit(item)}>
-              <Text style={styles.editBtnText}>✏️ Edit</Text>
-            </TouchableOpacity>
+          <Switch
+            value={item.is_available}
+            onValueChange={() => onToggleStock(item)}
+            trackColor={{ false: COLORS.neutral300, true: 'rgba(16, 185, 129, 0.4)' }}
+            thumbColor={item.is_available ? COLORS.success : COLORS.neutral500}
+          />
+        </View>
+
+        <View style={styles.superActionRow}>
+          <TouchableOpacity style={styles.editBtn} onPress={() => onEdit(item)}>
+            <Text style={styles.editBtnText}>✏️ Edit</Text>
+          </TouchableOpacity>
+          {isSuper ? (
             <TouchableOpacity style={styles.deleteBtn} onPress={() => onDelete(item.id, item.name)}>
               <Text style={styles.deleteBtnText}>🗑️</Text>
             </TouchableOpacity>
-          </View>
-        )}
+          ) : null}
+        </View>
       </View>
     </View>
   );
@@ -138,7 +229,15 @@ const MenuItemCard = React.memo<{
 export const MenuManagementScreen = () => {
   const dispatch = useAppDispatch();
   const { role, restaurantId, branchId } = useAppSelector((state) => state.auth);
-  const { categories, selectedBrandSlug, isLoading, isRefreshing, searchTerm, error } = useAppSelector((state) => state.menu);
+  const {
+    categories,
+    selectedBrandId,
+    selectedBrandSlug,
+    isLoading,
+    isRefreshing,
+    searchTerm,
+    error,
+  } = useAppSelector((state) => state.menu);
 
   const isSuper = role === 'super_admin';
 
@@ -150,9 +249,15 @@ export const MenuManagementScreen = () => {
   const themeAccent = isSuper ? COLORS.superAdmin.accent : COLORS.branchManager.primary;
   const themeBorder = isSuper ? COLORS.superAdmin.border : COLORS.branchManager.border;
 
+  // Dynamic Brand List (Super Admin)
+  const [brands, setBrands] = useState<Array<{ id: number; name: string; slug: string; icon: string }>>([]);
+  const [brandsLoading, setBrandsLoading] = useState(false);
+  const [brandsError, setBrandsError] = useState<string | null>(null);
+
   // Local state for Modals (Super Admin)
   const [addCatModalVisible, setAddCatModalVisible] = useState(false);
   const [newCatName, setNewCatName] = useState('');
+  const [catSubmitting, setCatSubmitting] = useState(false);
   const [itemModalVisible, setItemModalVisible] = useState(false);
   const [editingItem, setEditingItem] = useState<MenuItemData | null>(null);
   const [targetCatId, setTargetCatId] = useState<number | null>(null);
@@ -164,17 +269,54 @@ export const MenuManagementScreen = () => {
   const [itemImageUri, setItemImageUri] = useState<string | null>(null);
   const [formSubmitting, setFormSubmitting] = useState(false);
 
+  const loadBrands = useCallback(async () => {
+    if (!isSuper) return;
+    setBrandsLoading(true);
+    setBrandsError(null);
+    try {
+      const res = await fetchRestaurants();
+      const raw = res.results || [];
+      const mapped = raw.map((r: any) => ({
+        id: Number(r.id),
+        name: formatBrandName(r.name, r.slug),
+        slug: String(r.slug || r.id),
+        icon: getBrandEmoji(r.slug, r.cuisine_type),
+      }));
+      setBrands(mapped);
+      if (mapped.length > 0) {
+        const matched = mapped.find((b) => b.slug === selectedBrandSlug);
+        if (!matched) {
+          dispatch(setSelectedBrand({ brandId: mapped[0].id, brandSlug: mapped[0].slug }));
+        } else if (selectedBrandId !== matched.id) {
+          dispatch(setSelectedBrand({ brandId: matched.id, brandSlug: matched.slug }));
+        }
+      }
+    } catch (err: any) {
+      setBrandsError(err?.userFriendlyMessage || err?.message || 'Failed to load restaurant brands.');
+    } finally {
+      setBrandsLoading(false);
+    }
+  }, [isSuper, dispatch, selectedBrandSlug]);
+
+  useEffect(() => {
+    if (isSuper) {
+      loadBrands();
+    }
+  }, [isSuper]);
+
   const activeSlug = isSuper
     ? selectedBrandSlug
     : restaurantId
     ? String(restaurantId)
-    : 'jushhpk';
+    : selectedBrandSlug;
 
   useEffect(() => {
+    if (!activeSlug) return;
     dispatch(fetchMenuThunk({ restaurantSlugOrId: activeSlug, branchId: branchId ?? undefined }));
   }, [dispatch, activeSlug, branchId]);
 
   const handleRefresh = () => {
+    if (!activeSlug) return;
     dispatch(fetchMenuThunk({ restaurantSlugOrId: activeSlug, branchId: branchId ?? undefined, isRefresh: true }));
   };
 
@@ -183,11 +325,9 @@ export const MenuManagementScreen = () => {
   };
 
   const handleToggleStock = (item: MenuItemData) => {
-    if (!branchId && !isSuper) return;
-    const targetBranch = branchId || 1; // Default fallback branch
     dispatch(
       toggleItemAvailabilityThunk({
-        branchId: targetBranch,
+        branchId: isSuper ? undefined : (branchId ?? undefined),
         menuItemId: item.id,
         isAvailable: !item.is_available,
       })
@@ -203,7 +343,7 @@ export const MenuManagementScreen = () => {
     }
 
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'],
       allowsEditing: true,
       aspect: [4, 3],
       quality: 0.8,
@@ -216,16 +356,28 @@ export const MenuManagementScreen = () => {
 
   // Category Modal Handlers
   const handleCreateCategory = async () => {
-    if (!newCatName.trim()) return;
+    const trimmed = newCatName.trim();
+    if (!trimmed) {
+      Alert.alert('Validation Error', 'Please enter a category name.');
+      return;
+    }
+    const activeBrand = brands.find((b) => b.slug === selectedBrandSlug);
+    const resId = activeBrand?.id ?? selectedBrandId ?? restaurantId;
+    if (!resId) {
+      Alert.alert('Brand Required', 'Please select a valid restaurant brand first.');
+      return;
+    }
+
+    setCatSubmitting(true);
     try {
-      const activeBrand = BRAND_LIST.find((b) => b.slug === selectedBrandSlug);
-      const resId = activeBrand ? activeBrand.id : restaurantId || 1;
-      await dispatch(createCategoryThunk({ restaurant: resId, name: newCatName.trim() })).unwrap();
+      await dispatch(createCategoryThunk({ restaurant: resId, name: trimmed })).unwrap();
       setAddCatModalVisible(false);
       setNewCatName('');
       handleRefresh();
     } catch (err: any) {
       Alert.alert('Error', typeof err === 'string' ? err : 'Failed to create category');
+    } finally {
+      setCatSubmitting(false);
     }
   };
 
@@ -267,23 +419,33 @@ export const MenuManagementScreen = () => {
     setItemName(item.name);
     setItemDescription(item.description || '');
     setItemPrice(String(item.price));
-    setItemImageUri(item.image_url || item.image || null);
+    setItemImageUri(getFullImageUrl(item.image_url || item.image) || null);
     setItemModalVisible(true);
   };
 
   const handleSaveItem = async () => {
-    if (!itemName.trim() || !itemPrice.trim()) {
-      Alert.alert('Validation Error', 'Item name and price are required.');
+    const trimmedName = itemName.trim();
+    if (trimmedName.length < 2) {
+      Alert.alert('Validation Error', 'Item name must be at least 2 characters.');
+      return;
+    }
+    const parsedPrice = Number(itemPrice.trim());
+    if (!itemPrice.trim() || !Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+      Alert.alert('Validation Error', 'Please enter a valid positive numeric price.');
+      return;
+    }
+    if (!targetCatId) {
+      Alert.alert('Validation Error', 'Target category is required.');
       return;
     }
 
     setFormSubmitting(true);
     try {
       const formData = new FormData();
-      formData.append('name', itemName.trim());
+      formData.append('name', trimmedName);
       formData.append('description', itemDescription.trim());
-      formData.append('price', itemPrice.trim());
-      if (targetCatId) formData.append('category', String(targetCatId));
+      formData.append('price', parsedPrice.toFixed(2));
+      formData.append('category', String(targetCatId));
 
       if (itemImageUri && !itemImageUri.startsWith('http')) {
         const filename = itemImageUri.split('/').pop() || 'photo.jpg';
@@ -366,6 +528,7 @@ export const MenuManagementScreen = () => {
           key={item.id}
           item={item}
           catName={cat.name}
+          brandKey={activeSlug}
           isSuper={isSuper}
           themeCard={themeCard}
           themeBorder={themeBorder}
@@ -381,34 +544,45 @@ export const MenuManagementScreen = () => {
   );
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: themeBg }]}>
+    <SafeAreaView style={[styles.container, { backgroundColor: themeBg }]} edges={['left', 'right']}>
       <StatusBar barStyle={isSuper ? 'light-content' : 'dark-content'} backgroundColor={themeBg} />
 
       {/* Super Admin Brand Selector Bar */}
       {isSuper ? (
         <View style={styles.brandBar}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.brandScroll}>
-            {BRAND_LIST.map((b) => (
-              <TouchableOpacity
-                key={b.slug}
-                style={[
-                  styles.brandChip,
-                  selectedBrandSlug === b.slug && styles.brandChipActive,
-                ]}
-                onPress={() => handleBrandSelect(b)}
-              >
-                <Text style={styles.brandIcon}>{b.icon}</Text>
-                <Text
-                  style={[
-                    styles.brandChipText,
-                    selectedBrandSlug === b.slug && styles.brandChipTextActive,
-                  ]}
-                >
-                  {b.name}
-                </Text>
+          {brandsLoading && brands.length === 0 ? (
+            <ActivityIndicator size="small" color={themeAccent} style={{ paddingVertical: 8 }} />
+          ) : brandsError && brands.length === 0 ? (
+            <View style={styles.brandsErrorRow}>
+              <Text style={styles.brandsErrorText}>{brandsError}</Text>
+              <TouchableOpacity style={styles.brandsRetryBtn} onPress={loadBrands}>
+                <Text style={styles.brandsRetryText}>Retry</Text>
               </TouchableOpacity>
-            ))}
-          </ScrollView>
+            </View>
+          ) : (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.brandScroll}>
+              {brands.map((b) => (
+                <TouchableOpacity
+                  key={b.slug}
+                  style={[
+                    styles.brandChip,
+                    selectedBrandSlug === b.slug && styles.brandChipActive,
+                  ]}
+                  onPress={() => handleBrandSelect(b)}
+                >
+                  <Text style={styles.brandIcon}>{b.icon}</Text>
+                  <Text
+                    style={[
+                      styles.brandChipText,
+                      selectedBrandSlug === b.slug && styles.brandChipTextActive,
+                    ]}
+                  >
+                    {b.name}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          )}
         </View>
       ) : null}
 
@@ -460,10 +634,10 @@ export const MenuManagementScreen = () => {
           keyExtractor={(item: MenuCategoryData) => String(item.id)}
           renderItem={renderCategorySection}
           contentContainerStyle={styles.scrollContent}
-          initialNumToRender={6}
-          maxToRenderPerBatch={8}
-          windowSize={5}
-          removeClippedSubviews={Platform.OS === 'android'}
+          initialNumToRender={8}
+          maxToRenderPerBatch={10}
+          windowSize={7}
+          removeClippedSubviews={false}
           refreshControl={
             <RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} colors={[themeAccent]} tintColor={themeAccent} />
           }
@@ -484,7 +658,10 @@ export const MenuManagementScreen = () => {
 
       {/* Add Category Modal (Super Admin) */}
       <Modal visible={addCatModalVisible} transparent animationType="fade" onRequestClose={() => setAddCatModalVisible(false)}>
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalOverlay}
+        >
           <TouchableOpacity
             style={StyleSheet.absoluteFill}
             activeOpacity={1}
@@ -505,26 +682,37 @@ export const MenuManagementScreen = () => {
               onChangeText={setNewCatName}
             />
             <View style={styles.modalActions}>
-              <TouchableOpacity style={styles.modalCancelBtn} onPress={() => setAddCatModalVisible(false)}>
+              <TouchableOpacity style={styles.modalCancelBtn} onPress={() => setAddCatModalVisible(false)} disabled={catSubmitting}>
                 <Text style={{ color: themeMuted }}>Cancel</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.modalSaveBtn, { backgroundColor: themeAccent }]} onPress={handleCreateCategory}>
-                <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>Create Category</Text>
+              <TouchableOpacity
+                style={[styles.modalSaveBtn, { backgroundColor: themeAccent }, catSubmitting && { opacity: 0.7 }]}
+                onPress={handleCreateCategory}
+                disabled={catSubmitting}
+              >
+                {catSubmitting ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>Create Category</Text>
+                )}
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Add / Edit Item Modal (Super Admin) */}
       <Modal visible={itemModalVisible} transparent animationType="slide" onRequestClose={() => setItemModalVisible(false)}>
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalOverlay}
+        >
           <TouchableOpacity
             style={StyleSheet.absoluteFill}
             activeOpacity={1}
             onPress={() => setItemModalVisible(false)}
           />
-          <ScrollView contentContainerStyle={styles.itemModalScroll} keyboardShouldPersistTaps="handled">
+          <ScrollView contentContainerStyle={styles.itemModalScroll} keyboardShouldPersistTaps="handled" style={{ width: '100%' }}>
             <View style={[styles.modalCard, { backgroundColor: themeCard }]}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: SPACING.md }}>
                 <Text style={[styles.modalTitle, { color: themeText, marginBottom: 0 }]}>
@@ -591,7 +779,7 @@ export const MenuManagementScreen = () => {
               </View>
             </View>
           </ScrollView>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </SafeAreaView>
   );
@@ -756,40 +944,64 @@ const styles = StyleSheet.create({
     ...SHADOWS.small,
   },
   imageBox: {
-    width: 58,
-    height: 58,
+    width: 60,
+    height: 60,
     borderRadius: RADIUS.md,
     backgroundColor: COLORS.neutral100,
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: SPACING.sm,
     overflow: 'hidden',
+    position: 'relative',
+  },
+  placeholderLayer: {
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   itemImage: {
     width: '100%',
     height: '100%',
   },
   fallbackEmoji: {
-    fontSize: 28,
+    fontSize: 26,
   },
   itemDetails: {
     flex: 1,
     marginRight: SPACING.sm,
   },
-  titlePriceRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
   itemName: {
     fontSize: 14,
     fontWeight: '700',
-    flex: 1,
+    lineHeight: 19,
   },
   itemPrice: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '700',
-    marginLeft: 6,
+    marginTop: 3,
+  },
+  brandsErrorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 6,
+  },
+  brandsErrorText: {
+    color: '#F87171',
+    fontSize: 12,
+    flex: 1,
+    marginRight: SPACING.sm,
+  },
+  brandsRetryBtn: {
+    backgroundColor: '#2563EB',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.xs,
+  },
+  brandsRetryText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '700',
   },
   itemDescription: {
     fontSize: 12,

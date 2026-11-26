@@ -10,7 +10,7 @@ export const CUSTOM_API_STORAGE_KEY = '@admin_custom_api_url';
 
 export const detectLocalLanUrl = (): string => {
   try {
-    const hostUri = Constants?.expoConfig?.hostUri || Constants?.manifest?.debuggerHost || (Constants as any)?.experienceUrl;
+    const hostUri = Constants?.expoConfig?.hostUri || (Constants?.manifest as any)?.debuggerHost || (Constants as any)?.experienceUrl;
     if (hostUri) {
       const ip = hostUri.split(':')[0];
       if (ip && ip !== 'localhost' && ip !== '127.0.0.1') {
@@ -31,6 +31,7 @@ export const detectLocalLanUrl = (): string => {
 let activeBaseUrl = process.env.EXPO_PUBLIC_API_URL || PRODUCTION_API_URL;
 
 export const getActiveBaseUrl = (): string => {
+  if (!__DEV__) return PRODUCTION_API_URL;
   return activeBaseUrl;
 };
 
@@ -244,7 +245,13 @@ export const sanitizeErrorMessage = (error: any, contextUrl?: string): string =>
   }
 
   if (status === 500) {
-    return `Server encountered an internal error (HTTP 500). Please try again shortly.`;
+    const serverMsg =
+      (typeof error.response?.data?.error === 'string' && error.response.data.error) ||
+      (typeof error.response?.data?.detail === 'string' && error.response.data.detail) ||
+      (typeof error.response?.data?.message === 'string' &&
+        error.response.data.message !== 'An internal server error occurred. Our team has been notified.' &&
+        error.response.data.message);
+    return serverMsg || `Server encountered an internal error (HTTP 500). Please try again shortly.`;
   }
 
   // 3. Structured DRF Response Errors
@@ -330,6 +337,21 @@ api.interceptors.request.use(
       const token = await getStoredToken();
       if (token) {
         config.headers.Authorization = `Bearer ${token}`;
+      }
+    }
+    // Ensure FormData multipart boundaries are set natively by XMLHttpRequest / React Native
+    const isFormData =
+      config.data instanceof FormData ||
+      (config.data && typeof (config.data as any).append === 'function') ||
+      Boolean((config.data as any)?._parts);
+
+    if (isFormData && config.headers) {
+      if (typeof (config.headers as any).delete === 'function') {
+        (config.headers as any).delete('Content-Type');
+        (config.headers as any).delete('content-type');
+      } else {
+        delete config.headers['Content-Type'];
+        delete config.headers['content-type'];
       }
     }
     return config;
@@ -466,8 +488,11 @@ export const refreshStaffToken = async (refresh: string): Promise<{ access: stri
   return response.data;
 };
 
-export const changeOwnPassword = async (password: string): Promise<any> => {
-  const response = await api.post('/users/change-password/', { password });
+export const changeOwnPassword = async (oldPassword: string, newPassword: string): Promise<any> => {
+  const response = await api.post('/users/change-password/', {
+    old_password: oldPassword,
+    new_password: newPassword,
+  });
   return response.data;
 };
 
@@ -513,11 +538,46 @@ export interface AdminOrder {
   }[];
   created_at: string;
   updated_at: string;
+  dispatched_at?: string | null;
+  delivered_at?: string | null;
+  cancellation_reason?: string | null;
 }
 
-export const fetchOrders = async (): Promise<{ results: AdminOrder[]; count: number }> => {
-  const response = await api.get('/orders/', { params: { page_size: 100 } });
-  return response.data;
+export interface FetchOrdersParams {
+  page_size?: number;
+  page?: number;
+  status?: string;
+  order_type?: string;
+  search?: string;
+  restaurant_id?: number | string;
+  branch_id?: number | string;
+}
+
+export const fetchOrders = async (
+  params?: FetchOrdersParams
+): Promise<{ results: AdminOrder[]; count: number }> => {
+  const cleanParams: Record<string, any> = {
+    page_size: params?.page_size ?? 100,
+  };
+  if (params?.page !== undefined) cleanParams.page = params.page;
+  if (params?.status && params.status !== 'ALL') cleanParams.status = params.status;
+  if (params?.order_type && params.order_type !== 'ALL') cleanParams.order_type = params.order_type;
+  if (params?.search && params.search.trim()) cleanParams.search = params.search.trim();
+  if (params?.restaurant_id && params.restaurant_id !== 'ALL') {
+    cleanParams.restaurant_id = params.restaurant_id;
+  }
+  if (params?.branch_id && params.branch_id !== 'ALL') {
+    cleanParams.branch_id = params.branch_id;
+  }
+
+  const response = await api.get('/orders/', { params: cleanParams });
+  if (Array.isArray(response.data)) {
+    return { results: response.data, count: response.data.length };
+  }
+  return {
+    results: response.data?.results || [],
+    count: response.data?.count ?? (response.data?.results?.length || 0),
+  };
 };
 
 export const updateOrderStatus = async (
@@ -534,45 +594,67 @@ export const updateOrderStatus = async (
 
 export const getFullImageUrl = (path: string | null | undefined): string => {
   if (!path) return '';
-  if (
-    path.startsWith('http://') ||
-    path.startsWith('https://') ||
-    path.startsWith('data:') ||
-    path.startsWith('blob:')
-  ) {
-    return path;
+  const trimmed = String(path).trim();
+  if (!trimmed) return '';
+  if (/^(https?:|data:|blob:|file:)/i.test(trimmed)) {
+    return trimmed;
   }
-  const cleanPath = path.startsWith('/') ? path : `/${path}`;
-  return `${BASE_URL}${cleanPath}`;
-};
-
-export const ACTIVE_LAUNCH_BRAND_SLUGS = ['tandooristoppk', 'jushhpk', 'getafomo'];
-
-export const filterActiveLaunchBrands = (list: any[]): any[] => {
-  if (!Array.isArray(list)) return [];
-  return list.filter((r) => {
-    const slug = (r.slug || '').toLowerCase();
-    const name = (r.name || '').toLowerCase();
-    return (
-      ACTIVE_LAUNCH_BRAND_SLUGS.includes(slug) ||
-      name.includes('jush') ||
-      name.includes('tandoori') ||
-      name.includes('fomo')
-    );
-  });
+  if (trimmed.startsWith('//')) {
+    return `https:${trimmed}`;
+  }
+  const origin = getActiveBaseUrl().replace(/\/api\/?$/, '');
+  const cleanPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return `${origin}${cleanPath}`;
 };
 
 export const fetchRestaurants = async (includeHidden = false): Promise<{ results: any[]; count: number }> => {
   const response = await api.get('/restaurants/', { params: { all: 'true' } });
   const rawList = Array.isArray(response.data) ? response.data : (response.data?.results || []);
-  const filtered = includeHidden ? rawList : filterActiveLaunchBrands(rawList);
+  const filtered = includeHidden ? rawList : rawList.filter((r: any) => r.is_active !== false);
   return { results: filtered, count: filtered.length };
 };
+
+export interface BranchData {
+  id: number;
+  restaurant: number;
+  restaurant_id?: number;
+  restaurant_name?: string;
+  name: string;
+  address: string;
+  phone: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  is_active: boolean;
+  opening_time?: string | null;
+  closing_time?: string | null;
+}
 
 export const fetchBranches = async (restaurantId?: number): Promise<any> => {
   const params = restaurantId ? { restaurant_id: restaurantId } : { all: 'true' };
   const response = await api.get('/branches/', { params });
   return response.data;
+};
+
+export const fetchAdminBranches = async (restaurantId?: number): Promise<BranchData[]> => {
+  const params = restaurantId ? { restaurant_id: restaurantId } : undefined;
+  const response = await api.get('/admin/branches/', { params });
+  return Array.isArray(response.data)
+    ? response.data
+    : (response.data?.results || response.data?.data || []);
+};
+
+export const createBranch = async (data: Partial<BranchData>): Promise<BranchData> => {
+  const response = await api.post('/admin/branches/', data);
+  return response.data;
+};
+
+export const updateBranch = async (id: number, data: Partial<BranchData>): Promise<BranchData> => {
+  const response = await api.patch(`/admin/branches/${id}/`, data);
+  return response.data;
+};
+
+export const deleteBranch = async (id: number): Promise<void> => {
+  await api.delete(`/admin/branches/${id}/`);
 };
 
 // ─── MENU & CATALOG ─────────────────────────────────────────────────────────
@@ -609,15 +691,18 @@ export const fetchRestaurantMenu = async (slugOrId: string | number, branchId?: 
 };
 
 export const toggleBranchItemAvailability = async (
-  branchId: number,
+  branchId: number | null | undefined,
   menuItemId: number,
   isAvailable: boolean
 ) => {
-  const response = await api.post('/restaurants/branch-item-availability/', {
-    branch_id: branchId,
+  const payload: any = {
     menu_item_id: menuItemId,
     is_available: isAvailable,
-  });
+  };
+  if (branchId) {
+    payload.branch_id = branchId;
+  }
+  const response = await api.post('/restaurants/branch-item-availability/', payload);
   return response.data;
 };
 
@@ -636,19 +721,26 @@ export const deleteMenuCategory = async (id: number) => {
   return response.data;
 };
 
+const isFormDataPayload = (data: any): boolean =>
+  data instanceof FormData ||
+  Boolean(data && typeof data.append === 'function') ||
+  Boolean(data?._parts);
+
+const buildMultipartConfig = (data: any, timeoutMs = 60000): AxiosRequestConfig | undefined => {
+  if (!isFormDataPayload(data)) return undefined;
+  return {
+    timeout: timeoutMs,
+    transformRequest: (d) => d,
+  };
+};
+
 export const createMenuItem = async (data: FormData | any) => {
-  const isForm = data instanceof FormData;
-  const response = await api.post('/admin/menu-items/', data, {
-    headers: isForm ? { 'Content-Type': 'multipart/form-data' } : undefined,
-  });
+  const response = await api.post('/admin/menu-items/', data, buildMultipartConfig(data, 60000));
   return response.data;
 };
 
 export const updateMenuItem = async (id: number, data: FormData | any) => {
-  const isForm = data instanceof FormData;
-  const response = await api.patch(`/admin/menu-items/${id}/`, data, {
-    headers: isForm ? { 'Content-Type': 'multipart/form-data' } : undefined,
-  });
+  const response = await api.patch(`/admin/menu-items/${id}/`, data, buildMultipartConfig(data, 60000));
   return response.data;
 };
 
@@ -665,6 +757,9 @@ export interface BranchRider {
   branch_name?: string;
   restaurant_id?: number;
   restaurant_name?: string;
+  restaurant_slug?: string;
+  is_cross_branch?: boolean;
+  is_cross_brand?: boolean;
   name: string;
   phone: string;
   vehicle_type: 'BIKE' | 'CAR' | 'SCOOTER' | 'BICYCLE';
@@ -753,6 +848,8 @@ export interface StaffManager {
   branch_name: string;
   branch_id: number | null;
   notification_email: string;
+  is_active?: boolean;
+  role?: string;
 }
 
 export interface BranchAnalyticsData {
@@ -776,7 +873,15 @@ export interface RestaurantAnalyticsData {
     orders_30d: number;
     revenue_30d: number;
     avg_order: number;
+    verified_rating?: number | null;
+    verified_reviews_count?: number;
+    avg_delivery_minutes?: number | null;
+    delivered_delivery_count?: number;
   };
+  verified_rating?: number | null;
+  verified_reviews_count?: number;
+  avg_delivery_minutes?: number | null;
+  delivered_delivery_count?: number;
   daily_trend: { date: string; orders: number; revenue: number }[];
   branches: BranchAnalyticsData[];
 }
@@ -791,13 +896,22 @@ export const fetchRestaurantAnalytics = async (restaurantId: number): Promise<Re
   return response.data;
 };
 
-export const createTenantRestaurant = async (data: any): Promise<any> => {
-  const response = await api.post('/admin/restaurants/', data);
+export const createTenantRestaurant = async (data: FormData | any): Promise<any> => {
+  const response = await api.post('/admin/restaurants/', data, buildMultipartConfig(data, 60000));
   return response.data;
 };
 
-export const updateTenantRestaurant = async (id: number, data: any): Promise<any> => {
-  const response = await api.patch(`/admin/restaurants/${id}/`, data);
+export const updateTenantRestaurant = async (id: number, data: FormData | any): Promise<any> => {
+  const response = await api.patch(`/admin/restaurants/${id}/`, data, buildMultipartConfig(data, 60000));
+  return response.data;
+};
+
+export const uploadRestaurantLogo = async (restaurantId: number, formData: FormData): Promise<any> => {
+  const response = await api.patch(
+    `/admin/restaurants/${restaurantId}/`,
+    formData,
+    buildMultipartConfig(formData, 60000)
+  );
   return response.data;
 };
 
@@ -807,7 +921,7 @@ export const deleteTenantRestaurant = async (id: number): Promise<void> => {
 
 export const fetchStaffManagers = async (): Promise<StaffManager[]> => {
   const response = await api.get('/admin/managers/');
-  return response.data;
+  return Array.isArray(response.data) ? response.data : (response.data?.results || []);
 };
 
 export const createStaffManager = async (data: {
@@ -818,6 +932,27 @@ export const createStaffManager = async (data: {
 }): Promise<any> => {
   const response = await api.post('/admin/managers/create/', data);
   return response.data;
+};
+
+export interface UpdateManagerPayload {
+  username?: string;
+  email?: string;
+  notification_email?: string;
+  restaurant_id?: number;
+  branch_id?: number | null;
+  is_active?: boolean;
+}
+
+export const updateManager = async (
+  managerId: number,
+  data: UpdateManagerPayload
+): Promise<StaffManager> => {
+  const response = await api.patch(`/admin/managers/${managerId}/`, data);
+  return response.data;
+};
+
+export const deleteManager = async (managerId: number): Promise<void> => {
+  await api.delete(`/admin/managers/${managerId}/`);
 };
 
 export const changeManagerPassword = async (managerId: number, password: string): Promise<any> => {
@@ -840,6 +975,40 @@ export interface CustomerProfile {
   created_at?: string;
 }
 
+export interface CustomerOrderSummary {
+  id: number;
+  display_order_id: string | null;
+  restaurant_name: string;
+  branch_name: string | null;
+  status: string;
+  status_label?: string;
+  order_type: string;
+  total: string | number;
+  items_count?: number;
+  created_at: string;
+}
+
+export interface CustomerLoyaltyLogItem {
+  id: number;
+  points: number;
+  transaction_type: 'earned' | 'redeemed' | string;
+  description: string;
+  created_at: string;
+  points_change?: number;
+  old_points?: number;
+  new_points?: number;
+  reason?: string;
+  adjusted_by?: string;
+  timestamp?: string;
+}
+
+export interface CustomerDetail extends CustomerProfile {
+  date_joined?: string;
+  total_orders?: number;
+  orders: CustomerOrderSummary[];
+  loyalty_history: CustomerLoyaltyLogItem[];
+}
+
 export interface PromoCoupon {
   id: number;
   code: string;
@@ -849,6 +1018,9 @@ export interface PromoCoupon {
   min_order_amount?: string | number;
   max_discount?: string | number | null;
   max_discount_amount?: string | number | null;
+  usage_limit?: number | null;
+  max_uses?: number | null;
+  per_user_limit?: number | null;
   valid_from?: string;
   valid_to?: string;
   valid_until?: string;
@@ -875,7 +1047,7 @@ export interface FlashDeal {
   restaurant_slug?: string | null;
   branch?: number | null;
   branch_name?: string | null;
-  order_mode?: 'ALL' | 'DELIVERY' | 'DINE_IN';
+  order_mode?: 'ALL' | 'DELIVERY' | 'PICKUP' | 'DINE_IN';
   item_scope_type?: 'ENTIRE_MENU' | 'CATEGORY' | 'SPECIFIC_ITEMS';
   categories?: number[];
   categories_details?: Array<{ id: number; name: string }>;
@@ -912,6 +1084,11 @@ export const fetchCustomers = async (search?: string): Promise<CustomerProfile[]
   return Array.isArray(response.data) ? response.data : (response.data?.results || []);
 };
 
+export const fetchCustomerDetail = async (customerId: number): Promise<CustomerDetail> => {
+  const response = await api.get(`/admin/customers/${customerId}/`);
+  return response.data;
+};
+
 export const adjustCustomerLoyalty = async (
   customerId: number,
   points: number,
@@ -929,32 +1106,87 @@ export const fetchCoupons = async (): Promise<PromoCoupon[]> => {
   return Array.isArray(response.data) ? response.data : (response.data?.results || []);
 };
 
-const formatCouponPayload = (data: Partial<PromoCoupon>) => {
+const createClientValidationError = (message: string): Error => {
+  const err: any = new Error(message);
+  err.isValidationError = true;
+  err.status = 400;
+  return err;
+};
+
+const parseIsoDateField = (raw: string, defaultTimeSuffix: string): string => {
+  const trimmed = String(raw).trim();
+  const parsed = trimmed.includes('T')
+    ? new Date(trimmed)
+    : new Date(`${trimmed}T${defaultTimeSuffix}`);
+  if (Number.isNaN(parsed.getTime())) {
+    throw createClientValidationError('Invalid date format. Please use YYYY-MM-DD.');
+  }
+  return parsed.toISOString();
+};
+
+const formatCouponPayload = (data: Partial<PromoCoupon>, isPartial = false) => {
   const payload: any = {};
   if (data.code !== undefined) payload.code = data.code.trim().toUpperCase();
   if (data.discount_type !== undefined) payload.discount_type = data.discount_type.toLowerCase();
   if (data.discount_value !== undefined) payload.discount_value = parseFloat(String(data.discount_value)) || 0;
   if (data.min_subtotal !== undefined || data.min_order_amount !== undefined) {
-    payload.min_subtotal = parseFloat(String(data.min_subtotal ?? data.min_order_amount)) || 0;
+    const rawMin = data.min_subtotal !== undefined ? data.min_subtotal : data.min_order_amount;
+    payload.min_subtotal = parseFloat(String(rawMin)) || 0;
   }
   if (data.max_discount !== undefined || data.max_discount_amount !== undefined) {
-    const rawMax = data.max_discount ?? data.max_discount_amount;
-    payload.max_discount = rawMax ? parseFloat(String(rawMax)) : null;
+    const rawMax = data.max_discount !== undefined ? data.max_discount : data.max_discount_amount;
+    if (rawMax === null || rawMax === '') {
+      payload.max_discount = null;
+    } else {
+      const parsedMax = parseFloat(String(rawMax));
+      payload.max_discount = Number.isFinite(parsedMax) ? parsedMax : null;
+    }
+  }
+  if (data.usage_limit !== undefined || data.max_uses !== undefined) {
+    const rawUsage = data.usage_limit !== undefined ? data.usage_limit : data.max_uses;
+    if (rawUsage === null || rawUsage === undefined || String(rawUsage).trim() === '') {
+      payload.usage_limit = 0;
+    } else {
+      const parsedUsage = Number(String(rawUsage).trim());
+      if (!Number.isInteger(parsedUsage) || parsedUsage < 0) {
+        throw createClientValidationError('Usage limit must be a non-negative integer (use 0 for unlimited).');
+      }
+      payload.usage_limit = parsedUsage;
+    }
+  }
+  if (data.per_user_limit !== undefined) {
+    if (data.per_user_limit === null || String(data.per_user_limit).trim() === '') {
+      payload.per_user_limit = 1;
+    } else {
+      const parsedPerUser = Number(String(data.per_user_limit).trim());
+      if (!Number.isInteger(parsedPerUser) || parsedPerUser < 1) {
+        throw createClientValidationError('Per-user limit must be a whole number of at least 1.');
+      }
+      payload.per_user_limit = parsedPerUser;
+    }
   }
   if (data.valid_from !== undefined) {
-    payload.valid_from = data.valid_from;
-  } else {
+    if (data.valid_from && String(data.valid_from).trim()) {
+      payload.valid_from = parseIsoDateField(String(data.valid_from), '00:00:00Z');
+    } else if (!isPartial) {
+      payload.valid_from = new Date(Date.now() - 60000).toISOString();
+    } else {
+      payload.valid_from = null;
+    }
+  } else if (!isPartial) {
     payload.valid_from = new Date(Date.now() - 60000).toISOString();
   }
   if (data.valid_to !== undefined || data.valid_until !== undefined) {
-    const rawTo = data.valid_to || data.valid_until;
-    if (rawTo && !rawTo.includes('T')) {
-      payload.valid_to = new Date(`${rawTo}T23:59:59Z`).toISOString();
-    } else if (rawTo) {
-      payload.valid_to = new Date(rawTo).toISOString();
-    } else {
+    const rawTo = data.valid_to !== undefined ? data.valid_to : data.valid_until;
+    if (rawTo && String(rawTo).trim()) {
+      payload.valid_to = parseIsoDateField(String(rawTo), '23:59:59Z');
+    } else if (!isPartial) {
       payload.valid_to = new Date(Date.now() + 30 * 86400000).toISOString();
+    } else {
+      payload.valid_to = null;
     }
+  } else if (!isPartial) {
+    payload.valid_to = new Date(Date.now() + 30 * 86400000).toISOString();
   }
   if (data.is_active !== undefined) payload.is_active = data.is_active;
   if (data.restaurant !== undefined) payload.restaurant = data.restaurant || null;
@@ -963,13 +1195,13 @@ const formatCouponPayload = (data: Partial<PromoCoupon>) => {
 };
 
 export const createCoupon = async (data: Partial<PromoCoupon>): Promise<PromoCoupon> => {
-  const formattedData = formatCouponPayload(data);
+  const formattedData = formatCouponPayload(data, false);
   const response = await api.post('/coupons/', formattedData);
   return response.data;
 };
 
 export const updateCoupon = async (id: number, data: Partial<PromoCoupon>): Promise<PromoCoupon> => {
-  const formattedData = formatCouponPayload(data);
+  const formattedData = formatCouponPayload(data, true);
   const response = await api.patch(`/coupons/${id}/`, formattedData);
   return response.data;
 };
@@ -983,25 +1215,51 @@ export const fetchFlashDeals = async (): Promise<FlashDeal[]> => {
   return Array.isArray(response.data) ? response.data : (response.data?.results || []);
 };
 
-const formatFlashDealPayload = (data: Partial<FlashDeal>) => {
-  const payload: any = { ...data };
+const formatFlashDealPayload = (data: Partial<FlashDeal>, isPartial = false) => {
+  const payload: any = {};
+  for (const [key, value] of Object.entries(data)) {
+    if (value !== undefined) {
+      payload[key] = value;
+    }
+  }
   if (data.title !== undefined) payload.title = data.title.trim();
   if (data.description !== undefined) payload.description = data.description.trim();
-  payload.deal_type = data.deal_type || 'percentage';
-  const val = data.discount_value ?? data.discount_percentage ?? 0;
-  payload.discount_value = parseFloat(String(val)) || 0;
+
+  if (!isPartial || data.deal_type !== undefined) {
+    payload.deal_type = data.deal_type || 'percentage';
+  }
+  if (!isPartial || data.discount_value !== undefined || data.discount_percentage !== undefined) {
+    const val = data.discount_value !== undefined
+      ? data.discount_value
+      : (data.discount_percentage !== undefined ? data.discount_percentage : 0);
+    payload.discount_value = parseFloat(String(val)) || 0;
+  }
+  delete payload.discount_percentage;
+
   if (data.max_discount !== undefined) {
-    payload.max_discount = data.max_discount ? parseFloat(String(data.max_discount)) : null;
+    if (data.max_discount === null || String(data.max_discount).trim() === '') {
+      payload.max_discount = null;
+    } else {
+      const parsedMax = parseFloat(String(data.max_discount));
+      payload.max_discount = Number.isFinite(parsedMax) ? parsedMax : null;
+    }
   }
   if (data.min_subtotal !== undefined) {
-    payload.min_subtotal = data.min_subtotal ? parseFloat(String(data.min_subtotal)) : 0;
+    const parsedMin = parseFloat(String(data.min_subtotal));
+    payload.min_subtotal = Number.isFinite(parsedMin) ? parsedMin : 0;
   }
-  if (data.timing_type === 'ONE_TIME') {
-    if (data.start_time) {
-      payload.start_time = data.start_time.includes('T') ? new Date(data.start_time).toISOString() : new Date(`${data.start_time}T00:00:00Z`).toISOString();
+  if (data.start_time !== undefined) {
+    if (data.start_time && String(data.start_time).trim()) {
+      payload.start_time = parseIsoDateField(String(data.start_time), '00:00:00Z');
+    } else {
+      payload.start_time = null;
     }
-    if (data.end_time) {
-      payload.end_time = data.end_time.includes('T') ? new Date(data.end_time).toISOString() : new Date(`${data.end_time}T23:59:59Z`).toISOString();
+  }
+  if (data.end_time !== undefined) {
+    if (data.end_time && String(data.end_time).trim()) {
+      payload.end_time = parseIsoDateField(String(data.end_time), '23:59:59Z');
+    } else {
+      payload.end_time = null;
     }
   }
   if (data.is_active !== undefined) payload.is_active = data.is_active;
@@ -1009,13 +1267,13 @@ const formatFlashDealPayload = (data: Partial<FlashDeal>) => {
 };
 
 export const createFlashDeal = async (data: Partial<FlashDeal>): Promise<FlashDeal> => {
-  const formattedData = formatFlashDealPayload(data);
+  const formattedData = formatFlashDealPayload(data, false);
   const response = await api.post('/flash-deals/', formattedData);
   return response.data;
 };
 
 export const updateFlashDeal = async (id: number, data: Partial<FlashDeal>): Promise<FlashDeal> => {
-  const formattedData = formatFlashDealPayload(data);
+  const formattedData = formatFlashDealPayload(data, true);
   const response = await api.patch(`/flash-deals/${id}/`, formattedData);
   return response.data;
 };
@@ -1031,6 +1289,12 @@ export const sendPushBroadcast = async (payload: {
 }): Promise<any> => {
   const response = await api.post('/admin/notifications/send/', payload);
   return response.data;
+};
+
+export const fetchNotificationHistory = async (limit = 20): Promise<any[]> => {
+  const response = await api.get('/admin/notifications/history/', { params: { limit } });
+  const results = Array.isArray(response.data) ? response.data : (response.data?.results || []);
+  return results;
 };
 
 export interface CustomerReview {
@@ -1088,25 +1352,79 @@ export const fetchDineInPosts = async (params?: {
   restaurant_id?: number | string;
   branch_id?: number | string;
   include_inactive?: boolean;
+  _t?: number;
 }): Promise<DineInMediaPost[]> => {
-  const response = await api.get('/dine-in-posts/', { params });
+  const mergedParams = { ...params, _t: Date.now() };
+  const response = await api.get('/dine-in-posts/', { params: mergedParams });
   return Array.isArray(response.data) ? response.data : (response.data?.results || []);
 };
 
-export const createDineInPost = async (data: FormData | Record<string, any>): Promise<DineInMediaPost> => {
-  const headers = data instanceof FormData ? { 'Content-Type': 'multipart/form-data' } : {};
-  const response = await api.post('/dine-in-posts/', data, { headers });
+export const createDineInPost = async (
+  data: FormData | Record<string, any>,
+  onProgress?: (percent: number) => void
+): Promise<DineInMediaPost> => {
+  const isForm =
+    data instanceof FormData ||
+    (data && typeof (data as any).append === 'function') ||
+    Boolean((data as any)?._parts);
+
+  const config: AxiosRequestConfig = {
+    timeout: isForm ? 180000 : 25000,
+    onUploadProgress: (progressEvent) => {
+      if (progressEvent.total && onProgress) {
+        const percent = Math.min(
+          99,
+          Math.max(1, Math.round((progressEvent.loaded * 100) / progressEvent.total))
+        );
+        onProgress(percent);
+      }
+    },
+  };
+  if (isForm) {
+    config.transformRequest = (d) => d;
+  }
+  const response = await api.post('/dine-in-posts/', data, config);
+  if (onProgress) {
+    onProgress(100);
+  }
   return response.data;
 };
 
-export const updateDineInPost = async (id: number, data: FormData | Record<string, any>): Promise<DineInMediaPost> => {
-  const headers = data instanceof FormData ? { 'Content-Type': 'multipart/form-data' } : {};
-  const response = await api.patch(`/dine-in-posts/${id}/`, data, { headers });
+export const updateDineInPost = async (
+  id: number,
+  data: FormData | Record<string, any>,
+  onProgress?: (percent: number) => void
+): Promise<DineInMediaPost> => {
+  const isForm =
+    data instanceof FormData ||
+    (data && typeof (data as any).append === 'function') ||
+    Boolean((data as any)?._parts);
+
+  const config: AxiosRequestConfig = {
+    params: { include_inactive: true },
+    timeout: isForm ? 180000 : 25000,
+    onUploadProgress: (progressEvent) => {
+      if (progressEvent.total && onProgress) {
+        const percent = Math.min(
+          99,
+          Math.max(1, Math.round((progressEvent.loaded * 100) / progressEvent.total))
+        );
+        onProgress(percent);
+      }
+    },
+  };
+  if (isForm) {
+    config.transformRequest = (d) => d;
+  }
+  const response = await api.patch(`/dine-in-posts/${id}/`, data, config);
+  if (onProgress) {
+    onProgress(100);
+  }
   return response.data;
 };
 
 export const deleteDineInPost = async (id: number): Promise<void> => {
-  await api.delete(`/dine-in-posts/${id}/`);
+  await api.delete(`/dine-in-posts/${id}/`, { params: { include_inactive: true } });
 };
 
 

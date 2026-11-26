@@ -13,6 +13,7 @@ import {
   Alert,
   Modal,
   RefreshControl,
+  Share,
 } from 'react-native';
 import { useRoute, useNavigation, useFocusEffect, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -26,9 +27,9 @@ import { AppDispatch, RootState } from '../store';
 import { fetchRestaurantDetail, fetchRestaurants, clearCurrentRestaurant } from '../store/restaurantSlice';
 import CustomAlertModal from '../components/CustomAlertModal';
 import DishCustomizeModal from '../components/DishCustomizeModal';
-import { addItemToCart, updateQuantity, removeItemFromCart, clearCart, buildCartKey } from '../store/cartSlice';
+import { addItemToCart, updateQuantity, removeItemFromCart, clearCart, buildCartKey, setCartBranchId } from '../store/cartSlice';
 import { getImageUrl, Restaurant, MenuItem, MenuCategory, FALLBACK_RESTAURANTS } from '../services/fallbackData';
-import { resolveItemImage, resolveItemImageWithLogoFallback } from '../services/mediaAssetService';
+import { resolveItemImage, resolveItemImageWithLogoFallback, optimizeCloudinaryUrl } from '../services/mediaAssetService';
 import { MenuItemSkeleton } from '../components/SkeletonLoader';
 import api from '../services/api';
 
@@ -37,10 +38,49 @@ type RootStackParamList = {
   Search: undefined;
   Restaurant: {
     slug: string;
+    branchId?: number;
+    branchName?: string;
     initialRestaurant?: Partial<Restaurant>;
     flashDealClaimed?: any;
   };
   Cart: undefined; // Add Cart route mapping
+};
+
+const normalizeBranchName = (name?: string | null): string =>
+  String(name || '')
+    .toLowerCase()
+    .replace(/\b(branch|outlet|main)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const resolveTargetBranchId = (
+  branches: any[] | undefined,
+  targetId: number | null,
+  targetName: string
+): number | null => {
+  if (!Array.isArray(branches) || branches.length === 0) return null;
+  const activeBranches = branches.filter((b: any) => b && b.is_active !== false);
+  if (activeBranches.length === 0) return null;
+
+  if (targetId && Number.isFinite(targetId)) {
+    const exactId = activeBranches.find((b: any) => Number(b.id) === targetId);
+    if (exactId) return Number(exactId.id);
+  }
+
+  if (targetName) {
+    const normTarget = normalizeBranchName(targetName);
+    if (normTarget) {
+      const byExactName = activeBranches.find((b: any) => normalizeBranchName(b.name) === normTarget);
+      if (byExactName) return Number(byExactName.id);
+      const byContains = activeBranches.find((b: any) => {
+        const normB = normalizeBranchName(b.name);
+        return normB && (normB.includes(normTarget) || normTarget.includes(normB));
+      });
+      if (byContains) return Number(byContains.id);
+    }
+  }
+
+  return null;
 };
 
 type RestaurantScreenRouteProp = RouteProp<RootStackParamList, 'Restaurant'>;
@@ -203,13 +243,14 @@ const MenuItemCard = React.memo(({
       {(() => {
         const resKey = restaurantSlug;
         const { uri, isLogoFallback } = resolveItemImageWithLogoFallback(item, resKey);
-        const itemImgSource = getImageUrl(uri);
+        const optimizedUri = uri && uri.startsWith('http') ? optimizeCloudinaryUrl(uri, 240) : uri;
+        const itemImgSource = getImageUrl(optimizedUri);
         return (
           <View style={styles.menuItemRightColumn}>
             <View style={styles.imageWrapperWithButton}>
               <View style={[
                 styles.menuItemImageContainer,
-                isLogoFallback && { backgroundColor: '#F1F5F9', justifyContent: 'center', alignItems: 'center' }
+                isLogoFallback && { backgroundColor: '#F8F6F0', justifyContent: 'center', alignItems: 'center' }
               ]}>
                 {itemImgSource ? (
                   <Image 
@@ -218,8 +259,8 @@ const MenuItemCard = React.memo(({
                     resizeMode={isLogoFallback ? 'contain' : 'cover'}
                   />
                 ) : (
-                  <View style={[styles.itemImagePlaceholder, { backgroundColor: '#F1F5F9' }]}>
-                    <Ionicons name="fast-food-outline" size={28} color="#94A3B8" />
+                  <View style={[styles.itemImagePlaceholder, { backgroundColor: '#F5EBE1' }]}>
+                    <Ionicons name="restaurant-outline" size={26} color="#D1BBA2" />
                   </View>
                 )}
               </View>
@@ -277,6 +318,8 @@ export default function RestaurantScreen() {
   const navigation = useNavigation<NavigationProp>();
   const dispatch = useDispatch<AppDispatch>();
   const slug = route.params?.slug ?? '';
+  const routeBranchId = Number((route.params as any)?.branchId) || null;
+  const routeBranchName = String((route.params as any)?.branchName || '').trim();
 
   // Guard: if slug is empty (edge case in Hermes native nav), show error UI
   if (!slug) {
@@ -327,16 +370,23 @@ export default function RestaurantScreen() {
     return null;
   });
 
+  const liveListRestaurant = useSelector((state: RootState) =>
+    state.restaurant.restaurants?.find((r: any) => r.slug === slug) || null
+  );
+
   const [refreshing, setRefreshing] = useState(false);
   const [selectedBranchId, setSelectedBranchId] = useState<number | null>(() => {
-    const initialRes = cachedRestaurant || FALLBACK_RESTAURANTS.find((r) => r.slug === slug);
+    const initialRes = cachedRestaurant || liveListRestaurant || FALLBACK_RESTAURANTS.find((r) => r.slug === slug);
+    const routeResolved = resolveTargetBranchId(initialRes?.branches, routeBranchId, routeBranchName);
+    if (routeResolved) return routeResolved;
     if (initialRes && initialRes.branches && initialRes.branches.length > 0) {
       const active = initialRes.branches.find((b: any) => b.is_active !== false);
       return (active || initialRes.branches[0])?.id || null;
     }
-    return null;
+    return routeBranchId || null;
   });
   const [showBranchModal, setShowBranchModal] = useState(false);
+  const appliedRouteBranchKeyRef = React.useRef<string>('');
 
   const hideAlert = useCallback(() => setAlertConfig(prev => ({ ...prev, visible: false })), []);
 
@@ -344,8 +394,8 @@ export default function RestaurantScreen() {
     useCallback(() => {
       StatusBar.setBarStyle('dark-content', true);
       if (Platform.OS === 'android') {
-        StatusBar.setBackgroundColor('transparent', true);
-        StatusBar.setTranslucent(true);
+        StatusBar.setBackgroundColor(COLORS.light, true);
+        StatusBar.setTranslucent(false);
       }
     }, [])
   );
@@ -354,6 +404,9 @@ export default function RestaurantScreen() {
     if (cachedRestaurant) {
       return cachedRestaurant;
     }
+    if (liveListRestaurant) {
+      return liveListRestaurant as Restaurant;
+    }
     const fromParams = (route.params as any)?.initialRestaurant;
     if (fromParams && fromParams.name) {
       const fallback = FALLBACK_RESTAURANTS.find((r) => r.slug === slug);
@@ -361,7 +414,7 @@ export default function RestaurantScreen() {
     }
     const localFallback = FALLBACK_RESTAURANTS.find((r) => r.slug === slug);
     return localFallback || null;
-  }, [cachedRestaurant, slug, route.params]);
+  }, [cachedRestaurant, liveListRestaurant, slug, route.params]);
 
   const currentBranch = useMemo(() => {
     if (!restaurant || !restaurant.branches || restaurant.branches.length === 0) return null;
@@ -376,19 +429,46 @@ export default function RestaurantScreen() {
     return selectedBranchId || currentBranch?.id || (restaurant?.branches && restaurant.branches[0]?.id) || null;
   }, [selectedBranchId, currentBranch, restaurant]);
 
+  const syncCartBranchIfSafe = useCallback(
+    (branchId: number | null) => {
+      if (!restaurant?.id) return;
+      if (cart.items.length === 0 || !cart.restaurantId || cart.restaurantId === restaurant.id) {
+        dispatch(setCartBranchId({ restaurantId: restaurant.id, branchId }));
+      }
+    },
+    [restaurant?.id, cart.items.length, cart.restaurantId, dispatch]
+  );
+
+  // Honor explicit branchId / branchName from navigation route (e.g., MapScreen -> Order Now)
+  const targetRouteBranchKey = `${slug}:${routeBranchId ?? ''}:${routeBranchName}`;
+  useEffect(() => {
+    if (!routeBranchId && !routeBranchName) return;
+    if (appliedRouteBranchKeyRef.current === targetRouteBranchKey) return;
+    const resolved = resolveTargetBranchId(restaurant?.branches, routeBranchId, routeBranchName);
+    if (resolved) {
+      appliedRouteBranchKeyRef.current = targetRouteBranchKey;
+      setSelectedBranchId((prev) => (prev === resolved ? prev : resolved));
+      syncCartBranchIfSafe(resolved);
+    }
+  }, [targetRouteBranchKey, routeBranchId, routeBranchName, restaurant?.branches, syncCartBranchIfSafe]);
+
   // Auto-initialize or reconcile selectedBranchId if not valid for this restaurant
   useEffect(() => {
     if (restaurant && restaurant.branches && restaurant.branches.length > 0) {
       const activeBranches = restaurant.branches.filter((b: any) => b.is_active !== false);
       const isCurrentBranchValid = activeBranches.some((b: any) => b.id === selectedBranchId);
       if (!selectedBranchId || !isCurrentBranchValid) {
-        const defaultBranch = activeBranches[0] || restaurant.branches[0];
+        const routeMatch = resolveTargetBranchId(restaurant.branches, routeBranchId, routeBranchName);
+        const defaultBranch =
+          (routeMatch ? activeBranches.find((b: any) => b.id === routeMatch) : null) ||
+          activeBranches[0] ||
+          restaurant.branches[0];
         if (defaultBranch && defaultBranch.id !== selectedBranchId) {
           setSelectedBranchId(defaultBranch.id);
         }
       }
     }
-  }, [restaurant, selectedBranchId]);
+  }, [restaurant, selectedBranchId, routeBranchId, routeBranchName]);
 
   // Whenever selectedBranchId is set or changed, fetch menu with that branch context
   useEffect(() => {
@@ -438,6 +518,7 @@ export default function RestaurantScreen() {
                 addItemToCart({
                   item: itemToAdd,
                   restaurantId: restaurant.id,
+                  branchId: effectiveBranchId,
                 })
               );
               setSelectedItemForOptions(null);
@@ -450,11 +531,12 @@ export default function RestaurantScreen() {
         addItemToCart({
           item: itemToAdd,
           restaurantId: restaurant.id,
+          branchId: effectiveBranchId,
         })
       );
       setSelectedItemForOptions(null);
     }
-  }, [restaurant, cart.restaurantId, dispatch, showAlert, hideAlert, currentBranch, selectedBranchId]);
+  }, [restaurant, cart.restaurantId, dispatch, showAlert, hideAlert, currentBranch, selectedBranchId, effectiveBranchId]);
 
   useFocusEffect(
     useCallback(() => {
@@ -470,8 +552,8 @@ export default function RestaurantScreen() {
     if (slug) {
       api.get(`/restaurants/${slug}/reviews/`)
         .then((res: any) => {
-          const list = res?.data?.data || res?.data || [];
-          setReviews(Array.isArray(list) ? list : (list.results || []));
+          const raw = res?.data?.data || res?.data || res || [];
+          setReviews(Array.isArray(raw) ? raw : (raw.results || []));
         })
         .catch(() => setReviews([]));
     }
@@ -483,8 +565,8 @@ export default function RestaurantScreen() {
     if (slug) {
       api.get(`/restaurants/${slug}/reviews/`)
         .then((res: any) => {
-          const list = res?.data?.data || res?.data || [];
-          setReviews(Array.isArray(list) ? list : (list.results || []));
+          const raw = res?.data?.data || res?.data || res || [];
+          setReviews(Array.isArray(raw) ? raw : (raw.results || []));
         })
         .catch(() => {});
     }
@@ -517,6 +599,22 @@ export default function RestaurantScreen() {
     
     return matchedCategory ? matchedCategory.items.map(item => ({ ...item, categoryName: matchedCategory.name })) : [];
   }, [restaurant, selectedCategory]);
+
+  // Pre-warm menu dish thumbnails in parallel to eliminate sequential pop-in
+  useEffect(() => {
+    if (menuItems && menuItems.length > 0) {
+      const itemsToPrefetch = menuItems.slice(0, 35);
+      itemsToPrefetch.forEach((item) => {
+        try {
+          const { uri } = resolveItemImageWithLogoFallback(item, slug);
+          if (uri && (uri.startsWith('http://') || uri.startsWith('https://'))) {
+            const optimized = optimizeCloudinaryUrl(uri, 240);
+            Image.prefetch(optimized).catch(() => {});
+          }
+        } catch (_) {}
+      });
+    }
+  }, [menuItems, slug]);
 
   // Fast O(1) quantity lookup map for high FPS list updates
   const cartQuantityMap = useMemo(() => {
@@ -578,6 +676,7 @@ export default function RestaurantScreen() {
                 addItemToCart({
                   item: itemToAdd,
                   restaurantId: restaurant.id,
+                  branchId: effectiveBranchId,
                 })
               );
             },
@@ -589,10 +688,11 @@ export default function RestaurantScreen() {
         addItemToCart({
           item: itemToAdd,
           restaurantId: restaurant.id,
+          branchId: effectiveBranchId,
         })
       );
     }
-  }, [restaurant, cart.restaurantId, dispatch, showAlert, hideAlert, currentBranch, selectedBranchId]);
+  }, [restaurant, cart.restaurantId, dispatch, showAlert, hideAlert, currentBranch, selectedBranchId, effectiveBranchId]);
 
   const handleConfirmCustomizedItem = useCallback((payload: {
     item: any;
@@ -631,17 +731,17 @@ export default function RestaurantScreen() {
             onPress: () => {
               hideAlert();
               dispatch(clearCart());
-              dispatch(addItemToCart({ item: itemToAdd, restaurantId: restaurant.id }));
+              dispatch(addItemToCart({ item: itemToAdd, restaurantId: restaurant.id, branchId: effectiveBranchId }));
               setSelectedItemForCustomize(null);
             },
           },
         ]
       );
     } else {
-      dispatch(addItemToCart({ item: itemToAdd, restaurantId: restaurant.id }));
+      dispatch(addItemToCart({ item: itemToAdd, restaurantId: restaurant.id, branchId: effectiveBranchId }));
       setSelectedItemForCustomize(null);
     }
-  }, [restaurant, cart.restaurantId, dispatch, showAlert, hideAlert]);
+  }, [restaurant, cart.restaurantId, dispatch, showAlert, hideAlert, effectiveBranchId]);
 
   const handleIncrement = useCallback((item: MenuItem, currentQty: number) => {
     const isOutOfStock = (selectedBranchId && item.branch_availability_map && item.branch_availability_map[String(selectedBranchId)] === false) || (!item.branch_availability_map && item.is_available === false);
@@ -694,9 +794,12 @@ export default function RestaurantScreen() {
       onAddToCart={handleAddToCart}
       onIncrement={handleIncrement}
       onDecrement={handleDecrement}
-      onSwitchBranch={(branchId) => setSelectedBranchId(branchId)}
+      onSwitchBranch={(branchId) => {
+        setSelectedBranchId(branchId);
+        syncCartBranchIfSafe(branchId);
+      }}
     />
-  ), [cartQuantityMap, selectedCategory, isOpen, handleAddToCart, handleIncrement, handleDecrement, effectiveBranchId, restaurant]);
+  ), [cartQuantityMap, selectedCategory, isOpen, handleAddToCart, handleIncrement, handleDecrement, effectiveBranchId, restaurant, syncCartBranchIfSafe]);
 
   const keyExtractor = useCallback((item: MenuItem) => String(item.id), []);
 
@@ -765,11 +868,19 @@ export default function RestaurantScreen() {
           </TouchableOpacity>
           
           <View style={styles.headerRightButtons}>
-            <TouchableOpacity activeOpacity={0.75} style={styles.circleButton}>
+            <TouchableOpacity
+              activeOpacity={0.75}
+              style={styles.circleButton}
+              accessibilityLabel={`Share ${restaurant.name}`}
+              onPress={() => {
+                const branchLabel = currentBranch?.name ? ` (${currentBranch.name})` : '';
+                Share.share({
+                  title: restaurant.name,
+                  message: `Check out ${restaurant.name}${branchLabel} on GetFood!${restaurant.description ? `\n${restaurant.description}` : ''}`,
+                }).catch(() => {});
+              }}
+            >
               <Ionicons name="share-outline" size={20} color={COLORS.dark} />
-            </TouchableOpacity>
-            <TouchableOpacity activeOpacity={0.75} style={[styles.circleButton, { marginLeft: SPACING.sm }]}>
-              <Ionicons name="heart-outline" size={20} color={COLORS.dark} />
             </TouchableOpacity>
           </View>
         </View>
@@ -966,7 +1077,7 @@ export default function RestaurantScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" translucent backgroundColor="transparent" />
+      <StatusBar barStyle="dark-content" translucent={false} backgroundColor={COLORS.light} />
       
       <FlatList
         data={menuItems}
@@ -1154,6 +1265,7 @@ export default function RestaurantScreen() {
                         activeOpacity={0.8}
                         onPress={() => {
                           setSelectedBranchId(b.id);
+                          syncCartBranchIfSafe(b.id);
                           setShowBranchModal(false);
                           dispatch(fetchRestaurantDetail({ slug, branchId: b.id }));
                         }}
@@ -1491,9 +1603,9 @@ const styles = StyleSheet.create({
     height: 90,
     borderRadius: 14,
     overflow: 'hidden',
-    backgroundColor: '#F1F5F9',
+    backgroundColor: '#F5EBE1',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#EFE3D5',
     position: 'relative',
   },
   itemImage: {

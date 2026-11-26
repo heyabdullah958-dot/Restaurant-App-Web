@@ -57,19 +57,18 @@ export default function DishCustomizeModal({
   onClose,
   onAddToCart,
 }: DishCustomizeModalProps) {
-  if (!item) return null;
-
-  // Extract base item price (factoring active flash deal if present)
+  // Extract base item price (factoring active flash deal if present) - Unconditional Hook
   const basePrice = useMemo(() => {
+    if (!item) return 0;
     if (item.active_flash_deal && item.active_flash_deal.discounted_price !== undefined) {
       return Number(item.active_flash_deal.discounted_price);
     }
     return Number(item.price || 0);
   }, [item]);
 
-  // Extract available options / add-ons
+  // Extract available options / add-ons - Unconditional Hook
   const availableOptions: DishOptionItem[] = useMemo(() => {
-    if (!item.options) return [];
+    if (!item?.options) return [];
     if (Array.isArray(item.options)) {
       return item.options;
     }
@@ -79,18 +78,16 @@ export default function DishCustomizeModal({
     return [];
   }, [item]);
 
-  // Extract variants if present
+  // Extract variants if present - Unconditional Hook
   const availableVariants: DishVariantItem[] = useMemo(() => {
-    if (item.options?.has_variants && Array.isArray(item.options.variants)) {
+    if (item?.options?.has_variants && Array.isArray(item.options.variants)) {
       return item.options.variants;
     }
     return [];
   }, [item]);
 
-  // Component state
-  const [selectedVariant, setSelectedVariant] = useState<DishVariantItem | null>(() => {
-    return availableVariants.length > 0 ? availableVariants[0] : null;
-  });
+  // Component state - Unconditional Hook
+  const [selectedVariant, setSelectedVariant] = useState<DishVariantItem | null>(null);
   const [selectedOptions, setSelectedOptions] = useState<DishOptionItem[]>([]);
   const [kitchenNotes, setKitchenNotes] = useState<string>('');
   const [quantity, setQuantity] = useState<number>(1);
@@ -115,8 +112,9 @@ export default function DishCustomizeModal({
     }
   };
 
-  // Live Unit and Total Calculation
+  // Live Unit and Total Calculation - Unconditional Hook
   const unitPrice = useMemo(() => {
+    if (!item) return 0;
     let p = basePrice;
     if (selectedVariant) {
       p = Number(selectedVariant.price);
@@ -137,6 +135,7 @@ export default function DishCustomizeModal({
   }, [unitPrice, quantity]);
 
   const handleConfirm = () => {
+    if (!item) return;
     onAddToCart({
       item,
       quantity,
@@ -152,52 +151,55 @@ export default function DishCustomizeModal({
   const { uri, isLogoFallback } = resolveItemImageWithLogoFallback(item, restaurantSlug);
   const imageSource = getImageUrl(uri);
 
+  const isModalVisible = Boolean(visible && item);
+
   return (
     <Modal
-      visible={visible}
+      visible={isModalVisible}
       transparent
       animationType="slide"
       onRequestClose={onClose}
     >
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.backdrop}
-      >
-        <TouchableWithoutFeedback onPress={onClose}>
-          <View style={styles.backdropTouch} />
-        </TouchableWithoutFeedback>
+      {item ? (
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.backdrop}
+        >
+          <TouchableWithoutFeedback onPress={onClose}>
+            <View style={styles.backdropTouch} />
+          </TouchableWithoutFeedback>
 
-        <View style={styles.sheetContainer}>
-          {/* Header Dragger / Close Bar */}
-          <View style={styles.sheetHeader}>
-            <View style={styles.dragPill} />
-            <TouchableOpacity
-              style={styles.closeBtn}
-              onPress={onClose}
-              activeOpacity={0.7}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          <View style={styles.sheetContainer}>
+            {/* Header Dragger / Close Bar */}
+            <View style={styles.sheetHeader}>
+              <View style={styles.dragPill} />
+              <TouchableOpacity
+                style={styles.closeBtn}
+                onPress={onClose}
+                activeOpacity={0.7}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons name="close" size={20} color={COLORS.gray} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              style={styles.scrollArea}
+              contentContainerStyle={styles.scrollContent}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
             >
-              <Ionicons name="close" size={20} color={COLORS.gray} />
-            </TouchableOpacity>
-          </View>
-
-          <ScrollView
-            style={styles.scrollArea}
-            contentContainerStyle={styles.scrollContent}
-            showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-          >
-            {/* Dish Summary Row */}
-            <View style={styles.dishSummaryCard}>
-              <View style={styles.dishTextWrap}>
-                <Text style={styles.dishTitle}>{item.name}</Text>
-                {item.categoryName ? (
-                  <Text style={styles.dishCategory}>{item.categoryName}</Text>
-                ) : null}
-                <Text style={styles.dishDescription} numberOfLines={3}>
-                  {item.description || 'Crafted fresh upon order with our finest ingredients.'}
-                </Text>
-                <View style={styles.dishBasePriceRow}>
+              {/* Dish Summary Row */}
+              <View style={styles.dishSummaryCard}>
+                <View style={styles.dishTextWrap}>
+                  <Text style={styles.dishTitle}>{item.name}</Text>
+                  {item.categoryName ? (
+                    <Text style={styles.dishCategory}>{item.categoryName}</Text>
+                  ) : null}
+                  <Text style={styles.dishDescription} numberOfLines={3}>
+                    {item.description || 'Crafted fresh upon order with our finest ingredients.'}
+                  </Text>
+                  <View style={styles.dishBasePriceRow}>
                   <Text style={styles.dishBasePrice}>Rs. {basePrice.toFixed(0)}</Text>
                   {item.active_flash_deal && (
                     <View style={styles.flashBadge}>
@@ -364,6 +366,7 @@ export default function DishCustomizeModal({
           </View>
         </View>
       </KeyboardAvoidingView>
+      ) : null}
     </Modal>
   );
 }

@@ -11,7 +11,6 @@ import {
   Alert,
   Image,
   ScrollView,
-  SafeAreaView,
   StatusBar,
   Platform,
   RefreshControl,
@@ -19,11 +18,13 @@ import {
   ImageStyle,
   Dimensions,
   Linking,
+  KeyboardAvoidingView,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useAppSelector } from '../../store';
-import { COLORS, SPACING, RADIUS, SHADOWS, TYPOGRAPHY } from '../../theme';
+import { COLORS, SPACING, RADIUS, SHADOWS } from '../../theme';
 import {
   fetchDineInPosts,
   createDineInPost,
@@ -31,10 +32,40 @@ import {
   deleteDineInPost,
   DineInMediaPost,
   fetchRestaurants,
-  api
+  getFullImageUrl,
+  api,
 } from '../../services/api';
 
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
+
+const formatBrandName = (name?: string, slug?: string): string => {
+  if (slug === 'dineatblue' || /dine\s*at\s*blue/i.test(name || '')) return 'Blue';
+  return name || 'Brand';
+};
+
+const isVideoFileUrl = (url: string): boolean =>
+  /\.(mp4|mov|webm|m4v|3gp)(\?.*)?$/i.test(url);
+
+const isImageFileUrl = (url: string): boolean =>
+  /\.(jpe?g|png|webp|gif|avif|bmp)(\?.*)?$/i.test(url);
+
+const toCloudinaryPoster = (url: string): string => {
+  if (!/\/video\/upload\//i.test(url)) return url;
+  let transformed = url;
+  if (!/so_0|f_jpg/i.test(transformed)) {
+    transformed = transformed.replace(
+      /\/video\/upload\//i,
+      '/video/upload/so_0,f_jpg,q_auto,w_600/'
+    );
+  }
+  if (isVideoFileUrl(transformed)) {
+    transformed = transformed.replace(/\.(mp4|mov|webm|m4v|3gp)(\?.*)?$/i, '.jpg$2');
+  } else if (!isImageFileUrl(transformed)) {
+    const [base, query] = transformed.split('?');
+    transformed = `${base}.jpg${query ? `?${query}` : ''}`;
+  }
+  return transformed;
+};
 
 export const DineInPostManagementScreen = () => {
   const { user, role } = useAppSelector((state) => state.auth);
@@ -44,9 +75,14 @@ export const DineInPostManagementScreen = () => {
     : { ...COLORS.branchManager, accent: COLORS.branchManager.primary };
 
   const [restaurants, setRestaurants] = useState<any[]>([]);
+  const [brandsLoading, setBrandsLoading] = useState<boolean>(false);
+  const [brandsError, setBrandsError] = useState<string | null>(null);
   const [selectedBrandId, setSelectedBrandId] = useState<number | null>(
     user?.restaurantId || null
   );
+
+  const postsRequestSeqRef = useRef(0);
+  const menuRequestSeqRef = useRef(0);
 
   const [posts, setPosts] = useState<DineInMediaPost[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -58,6 +94,9 @@ export const DineInPostManagementScreen = () => {
   // Modal State
   const [modalVisible, setModalVisible] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [uploadProgress, setUploadProgress] = useState<number>(0);
+  const [dishPickerVisible, setDishPickerVisible] = useState<boolean>(false);
+  const [dishSearchQuery, setDishSearchQuery] = useState<string>('');
   const [title, setTitle] = useState<string>('');
   const [caption, setCaption] = useState<string>('');
   const [mediaType, setMediaType] = useState<'VIDEO' | 'IMAGE'>('VIDEO');
@@ -69,42 +108,144 @@ export const DineInPostManagementScreen = () => {
   // Video / Photo Preview Modal State
   const [previewVisible, setPreviewVisible] = useState<boolean>(false);
   const [previewPost, setPreviewPost] = useState<DineInMediaPost | null>(null);
-  const [isVideoBuffering, setIsVideoBuffering] = useState<boolean>(false);
+  const [previewThumbIdx, setPreviewThumbIdx] = useState<number>(0);
+  const [previewThumbLoaded, setPreviewThumbLoaded] = useState<boolean>(false);
   const [actionLoadingId, setActionLoadingId] = useState<number | null>(null);
+  const [thumbAttemptIdx, setThumbAttemptIdx] = useState<Record<number, number>>({});
+  const [loadedThumbIds, setLoadedThumbIds] = useState<Record<number, boolean>>({});
+
+  const getReelThumbCandidates = useCallback(
+    (post?: DineInMediaPost | null): string[] => {
+      if (!post) return [];
+      const candidates: string[] = [];
+      const pushUnique = (raw?: string | null, allowVideoUrl = false) => {
+        let normalized = getFullImageUrl(raw);
+        if (!normalized || normalized.includes('unsplash.com')) return;
+        if (!allowVideoUrl && /\/video\/upload\//i.test(normalized) && !isImageFileUrl(normalized)) {
+          normalized = toCloudinaryPoster(normalized);
+        }
+        if (!allowVideoUrl && isVideoFileUrl(normalized)) return;
+        if (!candidates.includes(normalized)) {
+          candidates.push(normalized);
+        }
+      };
+
+      // 1. Explicit thumbnail_url
+      pushUnique(post.thumbnail_url, false);
+
+      // 2. Cloudinary video frame poster
+      const media = getFullImageUrl(post.media_url);
+      if (
+        post.media_type === 'VIDEO' &&
+        media.includes('res.cloudinary.com') &&
+        /\/video\/upload\//i.test(media)
+      ) {
+        pushUnique(toCloudinaryPoster(media), false);
+      }
+
+      // 3. Direct image media_url for IMAGE posts
+      if (post.media_type === 'IMAGE') {
+        pushUnique(media, false);
+      }
+
+      // 4. Tagged dish image
+      pushUnique(post.linked_item_details?.image, false);
+
+      // 5. Restaurant logo fallback
+      const restLogo =
+        post.restaurant_logo ||
+        restaurants.find((r) => Number(r.id) === Number(post.restaurant))?.logo;
+      pushUnique(restLogo, false);
+
+      return candidates;
+    },
+    [restaurants]
+  );
 
   // Initial load
-  useEffect(() => {
-    const init = async () => {
-      try {
-        const res: any = await fetchRestaurants();
-        const rests: any[] = Array.isArray(res) ? res : (res?.results || []);
-        setRestaurants(rests);
-        if (!selectedBrandId && rests.length > 0) {
-          setSelectedBrandId(rests[0].id);
-        }
-      } catch (e) {
-        console.warn('Failed to load restaurants:', e);
-      }
-    };
-    init();
+  const loadRestaurants = useCallback(async () => {
+    setBrandsLoading(true);
+    setBrandsError(null);
+    try {
+      const res: any = await fetchRestaurants();
+      const rests: any[] = (Array.isArray(res) ? res : (res?.results || [])).map((r: any) => ({
+        ...r,
+        name: formatBrandName(r.name, r.slug),
+      }));
+      setRestaurants(rests);
+      setSelectedBrandId((prev) => prev ?? (rests.length > 0 ? rests[0].id : null));
+    } catch (e: any) {
+      console.warn('Failed to load restaurants:', e);
+      setBrandsError(e?.userFriendlyMessage || e?.message || 'Failed to load restaurant brands.');
+      setLoading(false);
+    } finally {
+      setBrandsLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    loadRestaurants();
+  }, [loadRestaurants]);
+
+  // Active brand helper for scoping and placeholders
+  const getActiveBrandInfo = useCallback(() => {
+    const targetBrandId = isSuper ? selectedBrandId : user?.restaurantId;
+    const brand = restaurants.find((r) => r.id === targetBrandId);
+    return {
+      id: targetBrandId,
+      name: formatBrandName(brand?.name || user?.restaurantName, brand?.slug),
+      slug: (brand?.slug || brand?.name || user?.restaurantName || '').toLowerCase(),
+    };
+  }, [isSuper, selectedBrandId, user?.restaurantId, user?.restaurantName, restaurants]);
+
+  const getHighlightTitlePlaceholder = useCallback(() => {
+    const { slug, name } = getActiveBrandInfo();
+    const key = `${slug} ${name}`.toLowerCase();
+    if (key.includes('jushh')) {
+      return 'e.g. Loaded Chicken Doner Feast Box or Smash Burger';
+    }
+    if (key.includes('tandoori')) {
+      return 'e.g. Sizzling Charcoal Chicken Boti or Tandoori Naan';
+    }
+    if (key.includes('blue')) {
+      return 'e.g. Sizzling Kunafa Prawns or Grilled Lobster Platter';
+    }
+    if (key.includes('fomo')) {
+      return 'e.g. Iced Spanish Latte & Artisanal Croissant';
+    }
+    return "e.g. Chef's Special Sizzling Platter";
+  }, [getActiveBrandInfo]);
 
   // Load menu items when restaurant changes
   const loadMenuCatalog = useCallback(async (restId: number) => {
+    const reqSeq = ++menuRequestSeqRef.current;
     try {
       const res = await api.get(`/restaurants/${restId}/menu/`);
+      if (reqSeq !== menuRequestSeqRef.current) return;
       const items: any[] = [];
-      const cats = Array.isArray(res.data) ? res.data : (res.data?.categories || res.data?.results || []);
+      const rawData = res.data;
+      const cats = Array.isArray(rawData)
+        ? rawData
+        : (rawData?.data || rawData?.categories || rawData?.results || []);
+
       cats.forEach((c: any) => {
         if (Array.isArray(c.items)) {
           c.items.forEach((item: any) => {
-            items.push({ id: item.id, name: item.name, price: item.price, categoryName: c.name });
+            items.push({
+              id: item.id,
+              name: item.name,
+              price: item.price,
+              categoryName: c.name || 'Menu Items',
+              isAvailable: item.is_available !== false,
+            });
           });
         }
       });
       setMenuItems(items);
     } catch (e) {
+      if (reqSeq !== menuRequestSeqRef.current) return;
       console.warn('Failed to load menu items for tagging:', e);
+      setMenuItems([]);
     }
   }, []);
 
@@ -114,19 +255,29 @@ export const DineInPostManagementScreen = () => {
       setLoading(false);
       return;
     }
+    const reqSeq = ++postsRequestSeqRef.current;
+    menuRequestSeqRef.current += 1;
     setLoading(true);
+    setPosts([]);
+    setMenuItems([]);
+    setThumbAttemptIdx({});
+    setLoadedThumbIds({});
     try {
       const data = await fetchDineInPosts({
         restaurant_id: targetBrand,
-        include_inactive: true
+        include_inactive: true,
       });
+      if (reqSeq !== postsRequestSeqRef.current) return;
       setPosts(data);
       loadMenuCatalog(targetBrand);
     } catch (err: any) {
+      if (reqSeq !== postsRequestSeqRef.current) return;
       Alert.alert('Error', err?.message || 'Failed to load video posts');
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (reqSeq === postsRequestSeqRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [isSuper, selectedBrandId, user?.restaurantId, loadMenuCatalog]);
 
@@ -171,13 +322,18 @@ export const DineInPostManagementScreen = () => {
   };
 
   const handleCreatePost = async () => {
-    if (!title.trim()) {
-      Alert.alert('Validation Error', 'Highlight title is required.');
+    if (title.trim().length < 2) {
+      Alert.alert('Validation Error', 'Highlight title must be at least 2 characters.');
       return;
     }
 
-    if (!pickedAsset && !mediaUrl.trim()) {
-      Alert.alert('Validation Error', 'Please select a media file or provide a video URL.');
+    const trimmedUrl = mediaUrl.trim();
+    if (!pickedAsset && !trimmedUrl) {
+      Alert.alert('Validation Error', 'Please select a media file or provide a video/image URL.');
+      return;
+    }
+    if (!pickedAsset && trimmedUrl && !/^https?:\/\/.+/i.test(trimmedUrl)) {
+      Alert.alert('Validation Error', 'Direct media URL must start with http:// or https://.');
       return;
     }
 
@@ -187,13 +343,19 @@ export const DineInPostManagementScreen = () => {
       return;
     }
 
+    const resolvedMediaType: 'VIDEO' | 'IMAGE' =
+      !pickedAsset && /\.(jpg|jpeg|png|webp|gif)(\?.*)?$/i.test(trimmedUrl)
+        ? 'IMAGE'
+        : mediaType;
+
     setSubmitting(true);
+    setUploadProgress(0);
     try {
       const formData = new FormData();
       formData.append('restaurant', String(targetBrand));
       formData.append('title', title.trim());
       formData.append('caption', caption.trim());
-      formData.append('media_type', mediaType);
+      formData.append('media_type', resolvedMediaType);
       formData.append('is_active', String(isPostActive));
 
       if (linkedItemId) {
@@ -241,7 +403,9 @@ export const DineInPostManagementScreen = () => {
         formData.append('media_url', mediaUrl.trim());
       }
 
-      await createDineInPost(formData);
+      await createDineInPost(formData, (percent) => {
+        setUploadProgress(percent);
+      });
       Alert.alert(
         'Success',
         quotaUsed >= 10
@@ -252,15 +416,26 @@ export const DineInPostManagementScreen = () => {
       resetModal();
       loadPosts();
     } catch (err: any) {
+      const respData = err?.response?.data;
+      let fieldErrors = '';
+      if (respData && typeof respData === 'object' && !respData.error && !respData.message && !respData.detail) {
+        fieldErrors = Object.entries(respData)
+          .filter(([k]) => k !== 'success')
+          .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`)
+          .join('\n');
+      }
       const errorMsg =
-        err?.response?.data?.error ||
-        err?.response?.data?.detail ||
-        (typeof err?.response?.data === 'string' ? err.response.data : null) ||
+        respData?.error ||
+        respData?.message ||
+        respData?.detail ||
+        fieldErrors ||
+        (typeof respData === 'string' ? respData : null) ||
         err?.message ||
         'Could not upload post.';
       Alert.alert('Upload Failed', errorMsg);
     } finally {
       setSubmitting(false);
+      setUploadProgress(0);
     }
   };
 
@@ -272,11 +447,15 @@ export const DineInPostManagementScreen = () => {
     setPickedAsset(null);
     setLinkedItemId(null);
     setIsPostActive(true);
+    setUploadProgress(0);
+    setDishSearchQuery('');
+    setDishPickerVisible(false);
   };
 
   const handleOpenPreview = (post: DineInMediaPost) => {
     setPreviewPost(post);
-    setIsVideoBuffering(false);
+    setPreviewThumbIdx(0);
+    setPreviewThumbLoaded(false);
     setPreviewVisible(true);
   };
 
@@ -309,9 +488,11 @@ export const DineInPostManagementScreen = () => {
         setPreviewPost((prev) => (prev ? { ...prev, is_active: updated.is_active } : null));
       }
     } catch (err: any) {
+      const respData = err?.response?.data;
       const errorMsg =
-        err?.response?.data?.detail ||
-        err?.response?.data?.error ||
+        respData?.error ||
+        respData?.message ||
+        respData?.detail ||
         err?.message ||
         'Failed to update post status.';
       Alert.alert('Status Error', errorMsg);
@@ -339,9 +520,11 @@ export const DineInPostManagementScreen = () => {
                 setPreviewPost(null);
               }
             } catch (err: any) {
+              const respData = err?.response?.data;
               const errorMsg =
-                err?.response?.data?.detail ||
-                err?.response?.data?.error ||
+                respData?.error ||
+                respData?.message ||
+                respData?.detail ||
                 err?.message ||
                 'Failed to delete post.';
               Alert.alert('Delete Error', errorMsg);
@@ -354,7 +537,13 @@ export const DineInPostManagementScreen = () => {
     );
   };
 
-  const renderPostItem = ({ item }: { item: DineInMediaPost }) => (
+  const renderPostItem = ({ item }: { item: DineInMediaPost }) => {
+    const candidates = getReelThumbCandidates(item);
+    const attemptIdx = thumbAttemptIdx[item.id] ?? 0;
+    const thumbUri = attemptIdx < candidates.length ? candidates[attemptIdx] : '';
+    const isThumbLoaded = Boolean(loadedThumbIds[item.id]);
+
+    return (
     <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
       {/* Media Image / Thumbnail & Tap-to-Watch */}
       <TouchableOpacity
@@ -362,11 +551,28 @@ export const DineInPostManagementScreen = () => {
         activeOpacity={0.88}
         onPress={() => handleOpenPreview(item)}
       >
-        <Image
-          source={{ uri: item.thumbnail_url || item.media_url }}
-          style={styles.mediaImage}
-          resizeMode="cover"
-        />
+        <View style={[StyleSheet.absoluteFill, styles.reelFallbackContainer]}>
+          <Ionicons
+            name={item.media_type === 'VIDEO' ? 'videocam' : 'image'}
+            size={36}
+            color="#94A3B8"
+          />
+        </View>
+        {thumbUri ? (
+          <Image
+            source={{ uri: thumbUri }}
+            style={[styles.mediaImage, { opacity: isThumbLoaded ? 1 : 0 }]}
+            resizeMode="cover"
+            onLoad={() => setLoadedThumbIds((prev) => ({ ...prev, [item.id]: true }))}
+            onError={() => {
+              setLoadedThumbIds((prev) => ({ ...prev, [item.id]: false }));
+              setThumbAttemptIdx((prev) => ({
+                ...prev,
+                [item.id]: (prev[item.id] ?? 0) + 1,
+              }));
+            }}
+          />
+        ) : null}
 
         {/* Central Play Overlay Hint */}
         <View style={styles.playOverlay}>
@@ -398,7 +604,7 @@ export const DineInPostManagementScreen = () => {
 
       {/* Info Body */}
       <View style={styles.cardContent}>
-        <Text style={[styles.cardTitle, { color: theme.text }]} numberOfLines={1}>
+        <Text style={[styles.cardTitle, { color: theme.text }]} numberOfLines={2}>
           {item.title}
         </Text>
         {item.caption ? (
@@ -409,16 +615,16 @@ export const DineInPostManagementScreen = () => {
 
         {/* Linked Dish Bar */}
         {item.linked_item_details ? (
-          <View style={[styles.dishBar, { backgroundColor: isSuper ? '#1E293B' : '#F1F5F9' }]}>
+          <View style={[styles.dishBar, { backgroundColor: isSuper ? '#0F172A' : '#F1F5F9' }]}>
             <Ionicons name="link-outline" size={14} color="#EF4444" style={{ marginRight: 6 }} />
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.dishName, { color: theme.text }]} numberOfLines={1}>
+            <View style={{ flex: 1, marginRight: 8 }}>
+              <Text style={[styles.dishName, { color: theme.text }]} numberOfLines={2}>
                 {item.linked_item_details.name}
               </Text>
               <Text style={styles.dishPrice}>Rs. {Math.round(item.linked_item_details.price)}</Text>
             </View>
             <View style={styles.dishCartPill}>
-              <Text style={styles.dishCartText}>1-Tap Buy</Text>
+              <Text style={styles.dishCartText}>Tagged Item</Text>
             </View>
           </View>
         ) : null}
@@ -478,14 +684,28 @@ export const DineInPostManagementScreen = () => {
         </View>
       </View>
     </View>
-  );
+    );
+  };
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: theme.bg }]}>
+    <SafeAreaView style={[styles.container, { backgroundColor: theme.bg }]} edges={['left', 'right']}>
       <StatusBar barStyle={isSuper ? 'light-content' : 'dark-content'} />
 
       {/* Brand Selector for Super Admin */}
-      {isSuper && restaurants.length > 0 && (
+      {isSuper && (brandsLoading && restaurants.length === 0 ? (
+        <View style={[styles.brandSelectorRow, { backgroundColor: theme.card, borderBottomColor: theme.border, alignItems: 'center' }]}>
+          <ActivityIndicator size="small" color={theme.accent} />
+        </View>
+      ) : brandsError && restaurants.length === 0 ? (
+        <View style={[styles.brandSelectorRow, styles.brandsErrorRow, { backgroundColor: theme.card, borderBottomColor: theme.border }]}>
+          <Text style={[styles.brandsErrorText, { color: '#F87171' }]} numberOfLines={2}>
+            {brandsError}
+          </Text>
+          <TouchableOpacity style={styles.brandsRetryBtn} onPress={loadRestaurants} activeOpacity={0.8}>
+            <Text style={styles.brandsRetryText}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      ) : restaurants.length > 0 ? (
         <View style={[styles.brandSelectorRow, { backgroundColor: theme.card, borderBottomColor: theme.border }]}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.brandChipsContainer}>
             {restaurants.map((r) => {
@@ -495,11 +715,30 @@ export const DineInPostManagementScreen = () => {
                   key={r.id}
                   style={[
                     styles.brandChip,
-                    selected && { backgroundColor: theme.accent, borderColor: theme.accent }
+                    {
+                      borderColor: selected ? theme.accent : theme.border,
+                      backgroundColor: selected
+                        ? theme.accent
+                        : isSuper
+                        ? 'rgba(255, 255, 255, 0.06)'
+                        : '#F8FAFC',
+                    },
                   ]}
                   onPress={() => setSelectedBrandId(r.id)}
                 >
-                  <Text style={[styles.brandChipText, selected && { color: '#FFF', fontWeight: 'bold' }]}>
+                  <Text
+                    style={[
+                      styles.brandChipText,
+                      {
+                        color: selected
+                          ? '#FFFFFF'
+                          : isSuper
+                          ? COLORS.superAdmin.textSecondary
+                          : COLORS.branchManager.textSecondary,
+                        fontWeight: selected ? 'bold' : '600',
+                      },
+                    ]}
+                  >
                     {r.name}
                   </Text>
                 </TouchableOpacity>
@@ -507,7 +746,7 @@ export const DineInPostManagementScreen = () => {
             })}
           </ScrollView>
         </View>
-      )}
+      ) : null)}
 
       {/* Quota Header Bar */}
       <View style={[styles.quotaContainer, { backgroundColor: theme.card, borderColor: theme.border }]}>
@@ -589,18 +828,21 @@ export const DineInPostManagementScreen = () => {
 
       {/* Upload Modal */}
       <Modal visible={modalVisible} animationType="slide" transparent>
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalOverlay}
+        >
           <View style={[styles.modalContent, { backgroundColor: theme.card }]}>
             <View style={styles.modalHeader}>
               <Text style={[styles.modalTitle, { color: theme.text }]}>New Dine-In Reel</Text>
-              <TouchableOpacity onPress={() => setModalVisible(false)}>
+              <TouchableOpacity onPress={() => setModalVisible(false)} disabled={submitting}>
                 <Ionicons name="close" size={22} color={theme.text} />
               </TouchableOpacity>
             </View>
 
-            <ScrollView contentContainerStyle={styles.modalScroll}>
+            <ScrollView contentContainerStyle={styles.modalScroll} keyboardShouldPersistTaps="handled">
               {/* Media Picker Button */}
-              <TouchableOpacity style={styles.mediaPickerBtn} onPress={handlePickMedia}>
+              <TouchableOpacity style={styles.mediaPickerBtn} onPress={handlePickMedia} disabled={submitting}>
                 {pickedAsset ? (
                   <View style={styles.pickedContainer}>
                     <Image source={{ uri: pickedAsset.uri }} style={styles.pickedThumbnail} />
@@ -617,14 +859,14 @@ export const DineInPostManagementScreen = () => {
                   <View style={styles.mediaPickerPlaceholder}>
                     <Ionicons name="cloud-upload-outline" size={32} color="#EF4444" />
                     <Text style={[styles.pickerBtnText, { color: theme.text }]}>Select Video or Photo</Text>
-                    <Text style={styles.pickerSubText}>MP4, MOV, or JPG from your camera roll</Text>
+                    <Text style={[styles.pickerSubText, { color: theme.muted }]}>MP4, MOV, or JPG from your camera roll</Text>
                   </View>
                 )}
               </TouchableOpacity>
 
               {/* Direct URL Fallback */}
               <Text style={[styles.inputLabel, { color: theme.text, marginTop: 12 }]}>
-                Or Direct Video URL (Optional CDN link)
+                Or Direct Video / Image URL (Optional CDN link)
               </Text>
               <TextInput
                 style={[styles.input, { backgroundColor: theme.bg, color: theme.text, borderColor: theme.border }]}
@@ -632,17 +874,21 @@ export const DineInPostManagementScreen = () => {
                 placeholderTextColor={theme.muted}
                 value={mediaUrl}
                 onChangeText={setMediaUrl}
+                autoCapitalize="none"
+                autoCorrect={false}
+                editable={!submitting}
               />
 
               {/* Title */}
               <Text style={[styles.inputLabel, { color: theme.text, marginTop: 12 }]}>Highlight Title *</Text>
               <TextInput
                 style={[styles.input, { backgroundColor: theme.bg, color: theme.text, borderColor: theme.border }]}
-                placeholder="e.g. Sizzling Kunafa Prawns or Naan Pull"
+                placeholder={getHighlightTitlePlaceholder()}
                 placeholderTextColor={theme.muted}
                 value={title}
                 onChangeText={setTitle}
                 maxLength={120}
+                editable={!submitting}
               />
 
               {/* Caption */}
@@ -656,33 +902,66 @@ export const DineInPostManagementScreen = () => {
                 multiline
                 numberOfLines={3}
                 maxLength={350}
+                editable={!submitting}
               />
 
               {/* Linked Dish Selector */}
-              <Text style={[styles.inputLabel, { color: theme.text, marginTop: 12 }]}>
-                Tag Menu Item (Enables 1-Tap Customer Add-to-Cart)
+              <Text style={[styles.inputLabel, { color: theme.text, marginTop: 14 }]}>
+                Tag Menu Item (Links Highlight to Dish)
               </Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.dishChipsRow}>
+
+              {linkedItemId !== null && menuItems.find((i) => i.id === linkedItemId) ? (
+                (() => {
+                  const selectedDish = menuItems.find((i) => i.id === linkedItemId)!;
+                  return (
+                    <View
+                      style={[
+                        styles.selectedDishCard,
+                        {
+                          backgroundColor: isSuper ? '#0F172A' : '#FEF2F2',
+                          borderColor: '#EF4444',
+                        },
+                      ]}
+                    >
+                      <View style={styles.selectedDishIconBox}>
+                        <Ionicons name="restaurant" size={18} color="#EF4444" />
+                      </View>
+                      <View style={{ flex: 1, marginHorizontal: 10 }}>
+                        <Text style={[styles.selectedDishName, { color: theme.text }]} numberOfLines={2}>
+                          {selectedDish.name}
+                        </Text>
+                        <Text style={[styles.selectedDishSub, { color: theme.muted }]}>
+                          {selectedDish.categoryName} · Rs. {Math.round(selectedDish.price)}
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        style={styles.removeDishBtn}
+                        onPress={() => setLinkedItemId(null)}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        disabled={submitting}
+                      >
+                        <Ionicons name="close-circle" size={22} color="#EF4444" />
+                      </TouchableOpacity>
+                    </View>
+                  );
+                })()
+              ) : (
                 <TouchableOpacity
-                  style={[styles.dishChip, linkedItemId === null && styles.dishChipSelected]}
-                  onPress={() => setLinkedItemId(null)}
+                  style={[styles.tagDishBtn, { borderColor: theme.border, backgroundColor: theme.bg }]}
+                  onPress={() => {
+                    setDishSearchQuery('');
+                    setDishPickerVisible(true);
+                  }}
+                  disabled={submitting}
                 >
-                  <Text style={[styles.dishChipText, linkedItemId === null && styles.dishChipTextSelected]}>
-                    None (General Reel)
+                  <Ionicons name="add-circle-outline" size={20} color="#EF4444" style={{ marginRight: 8 }} />
+                  <Text style={[styles.tagDishBtnText, { color: theme.text }]}>
+                    {menuItems.length > 0
+                      ? `Select Dish from ${getActiveBrandInfo().name || 'Brand'} Menu (${menuItems.length})`
+                      : `Loading ${getActiveBrandInfo().name || 'Brand'} Dishes...`}
                   </Text>
                 </TouchableOpacity>
-                {menuItems.map((item) => (
-                  <TouchableOpacity
-                    key={item.id}
-                    style={[styles.dishChip, linkedItemId === item.id && styles.dishChipSelected]}
-                    onPress={() => setLinkedItemId(item.id)}
-                  >
-                    <Text style={[styles.dishChipText, linkedItemId === item.id && styles.dishChipTextSelected]}>
-                      {item.name} (Rs. {Math.round(item.price)})
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
+              )}
 
               {/* Publish Active Switch */}
               <View style={styles.switchRow}>
@@ -692,8 +971,33 @@ export const DineInPostManagementScreen = () => {
                   onValueChange={setIsPostActive}
                   trackColor={{ false: '#767577', true: '#10B981' }}
                   thumbColor="#FFF"
+                  disabled={submitting}
                 />
               </View>
+
+              {/* Upload Progress Bar when Submitting */}
+              {submitting && (
+                <View style={styles.uploadProgressContainer}>
+                  <View style={styles.progressStatusRow}>
+                    <Text style={[styles.progressStatusText, { color: theme.text }]}>
+                      {uploadProgress >= 100
+                        ? 'Processing stream on Cloud CDN...'
+                        : `Uploading Reel: ${uploadProgress}%`}
+                    </Text>
+                    <Text style={[styles.progressPercentText, { color: '#EF4444' }]}>
+                      {uploadProgress}%
+                    </Text>
+                  </View>
+                  <View style={styles.uploadProgressBarTrack}>
+                    <View
+                      style={[
+                        styles.uploadProgressBarFill,
+                        { width: `${Math.max(4, Math.min(100, uploadProgress))}%` },
+                      ]}
+                    />
+                  </View>
+                </View>
+              )}
 
               {/* Action Buttons */}
               <View style={styles.modalBtnRow}>
@@ -706,12 +1010,17 @@ export const DineInPostManagementScreen = () => {
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={[styles.modalSubmitBtn, submitting && { opacity: 0.6 }]}
+                  style={[styles.modalSubmitBtn, submitting && { opacity: 0.85 }]}
                   onPress={handleCreatePost}
                   disabled={submitting}
                 >
                   {submitting ? (
-                    <ActivityIndicator size="small" color="#FFF" />
+                    <View style={styles.submittingBtnContent}>
+                      <ActivityIndicator size="small" color="#FFF" style={{ marginRight: 8 }} />
+                      <Text style={styles.modalSubmitText}>
+                        {uploadProgress >= 100 ? 'Finalizing...' : `Uploading (${uploadProgress}%)`}
+                      </Text>
+                    </View>
                   ) : (
                     <Text style={styles.modalSubmitText}>Publish Reel</Text>
                   )}
@@ -719,7 +1028,107 @@ export const DineInPostManagementScreen = () => {
               </View>
             </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Searchable Dish Picker Modal */}
+      <Modal
+        visible={dishPickerVisible}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setDishPickerVisible(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalOverlay}
+        >
+          <View style={[styles.dishPickerSheet, { backgroundColor: theme.card }]}>
+            <View style={styles.modalHeader}>
+              <View style={{ flex: 1, marginRight: 10 }}>
+                <Text style={[styles.modalTitle, { color: theme.text }]}>Select Dish to Tag</Text>
+                <Text style={[styles.dishPickerSubtitle, { color: theme.muted }]}>
+                  {getActiveBrandInfo().name || 'Brand'} catalog ({menuItems.length} dishes)
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setDishPickerVisible(false)}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Ionicons name="close" size={22} color={theme.text} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Live Search Bar */}
+            <View style={[styles.searchBox, { backgroundColor: theme.bg, borderColor: theme.border }]}>
+              <Ionicons name="search" size={18} color={theme.muted} style={{ marginRight: 8 }} />
+              <TextInput
+                style={[styles.searchInput, { color: theme.text }]}
+                placeholder="Search dishes by name or category..."
+                placeholderTextColor={theme.muted}
+                value={dishSearchQuery}
+                onChangeText={setDishSearchQuery}
+                autoCorrect={false}
+              />
+              {dishSearchQuery ? (
+                <TouchableOpacity onPress={() => setDishSearchQuery('')}>
+                  <Ionicons name="close-circle" size={18} color={theme.muted} />
+                </TouchableOpacity>
+              ) : null}
+            </View>
+
+            <FlatList
+              keyboardShouldPersistTaps="handled"
+              data={menuItems.filter((item) => {
+                if (!dishSearchQuery.trim()) return true;
+                const q = dishSearchQuery.toLowerCase();
+                return (
+                  item.name.toLowerCase().includes(q) ||
+                  (item.categoryName && item.categoryName.toLowerCase().includes(q))
+                );
+              })}
+              keyExtractor={(item) => String(item.id)}
+              contentContainerStyle={{ paddingBottom: 24 }}
+              renderItem={({ item }) => {
+                const isSelected = linkedItemId === item.id;
+                return (
+                  <TouchableOpacity
+                    style={[
+                      styles.dishPickerRow,
+                      { borderBottomColor: theme.border },
+                      isSelected && { backgroundColor: isSuper ? '#334155' : '#FEE2E2' },
+                    ]}
+                    onPress={() => {
+                      setLinkedItemId(item.id);
+                      setDishPickerVisible(false);
+                    }}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.dishPickerRowName, { color: theme.text }]}>
+                        {item.name}
+                      </Text>
+                      <Text style={[styles.dishPickerRowSub, { color: theme.muted }]}>
+                        {item.categoryName} · Rs. {Math.round(item.price)}
+                      </Text>
+                    </View>
+                    {isSelected ? (
+                      <Ionicons name="checkmark-circle" size={22} color="#EF4444" />
+                    ) : (
+                      <Ionicons name="chevron-forward" size={18} color={theme.muted} />
+                    )}
+                  </TouchableOpacity>
+                );
+              }}
+              ListEmptyComponent={
+                <View style={styles.dishPickerEmpty}>
+                  <Ionicons name="fast-food-outline" size={36} color={theme.muted} />
+                  <Text style={[styles.dishPickerEmptyText, { color: theme.text }]}>
+                    No dishes found matching "{dishSearchQuery}"
+                  </Text>
+                </View>
+              }
+            />
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Video & Media Preview Modal */}
@@ -730,7 +1139,7 @@ export const DineInPostManagementScreen = () => {
         onRequestClose={() => setPreviewVisible(false)}
       >
         <View style={styles.previewBackdrop}>
-          <SafeAreaView style={styles.previewContainer}>
+          <SafeAreaView style={styles.previewContainer} edges={['top', 'bottom', 'left', 'right']}>
             {/* Top Bar with Title, Status & Close */}
             <View style={styles.previewHeader}>
               <View style={{ flex: 1, marginRight: 12 }}>
@@ -779,39 +1188,74 @@ export const DineInPostManagementScreen = () => {
 
             {/* Video / Photo Screen Area */}
             <View style={styles.previewMediaWrapper}>
-              {previewPost?.media_type === 'VIDEO' ? (
-                <View style={styles.previewVideoContainer}>
-                  <Image
-                    source={{
-                      uri:
-                        previewPost?.thumbnail_url ||
-                        previewPost?.media_url ||
-                        'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?w=800',
-                    }}
-                    style={styles.previewImage}
-                    resizeMode="cover"
-                  />
-                  <TouchableOpacity
-                    style={styles.previewPlayOverlay}
-                    activeOpacity={0.85}
-                    onPress={() => handleOpenVideoReel(previewPost?.media_url)}
-                  >
-                    <View style={styles.previewPlayCircle}>
-                      <Ionicons name="play" size={40} color="#FFF" style={{ marginLeft: 4 }} />
+              {(() => {
+                const previewCandidates = getReelThumbCandidates(previewPost);
+                const previewUri =
+                  previewThumbIdx < previewCandidates.length
+                    ? previewCandidates[previewThumbIdx]
+                    : '';
+
+                if (previewPost?.media_type === 'VIDEO') {
+                  return (
+                    <View style={styles.previewVideoContainer}>
+                      <View style={[StyleSheet.absoluteFill, styles.reelFallbackContainer]}>
+                        <Ionicons name="videocam" size={56} color="#64748B" />
+                      </View>
+                      {previewUri ? (
+                        <Image
+                          source={{ uri: previewUri }}
+                          style={[
+                            styles.previewImage,
+                            { opacity: previewThumbLoaded ? 1 : 0 },
+                          ]}
+                          resizeMode="cover"
+                          onLoad={() => setPreviewThumbLoaded(true)}
+                          onError={() => {
+                            setPreviewThumbLoaded(false);
+                            setPreviewThumbIdx((idx) => idx + 1);
+                          }}
+                        />
+                      ) : null}
+                      <TouchableOpacity
+                        style={styles.previewPlayOverlay}
+                        activeOpacity={0.85}
+                        onPress={() => handleOpenVideoReel(previewPost?.media_url)}
+                      >
+                        <View style={styles.previewPlayCircle}>
+                          <Ionicons name="play" size={40} color="#FFF" style={{ marginLeft: 4 }} />
+                        </View>
+                        <View style={styles.previewPlayTag}>
+                          <Text style={styles.previewPlayTitle}>Tap to Watch Reel</Text>
+                          <Text style={styles.previewPlaySub}>Streams in full HD on device player</Text>
+                        </View>
+                      </TouchableOpacity>
                     </View>
-                    <View style={styles.previewPlayTag}>
-                      <Text style={styles.previewPlayTitle}>Tap to Watch Reel</Text>
-                      <Text style={styles.previewPlaySub}>Streams in full HD on device player</Text>
+                  );
+                }
+
+                return (
+                  <View style={styles.previewVideoContainer}>
+                    <View style={[StyleSheet.absoluteFill, styles.reelFallbackContainer]}>
+                      <Ionicons name="image" size={56} color="#64748B" />
                     </View>
-                  </TouchableOpacity>
-                </View>
-              ) : (
-                <Image
-                  source={{ uri: previewPost?.media_url }}
-                  style={styles.previewImage}
-                  resizeMode="contain"
-                />
-              )}
+                    {previewUri ? (
+                      <Image
+                        source={{ uri: previewUri }}
+                        style={[
+                          styles.previewImage,
+                          { opacity: previewThumbLoaded ? 1 : 0 },
+                        ]}
+                        resizeMode="contain"
+                        onLoad={() => setPreviewThumbLoaded(true)}
+                        onError={() => {
+                          setPreviewThumbLoaded(false);
+                          setPreviewThumbIdx((idx) => idx + 1);
+                        }}
+                      />
+                    ) : null}
+                  </View>
+                );
+              })()}
             </View>
 
             {/* Bottom Details & Controls */}
@@ -884,13 +1328,39 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderBottomWidth: 1,
   },
+  brandsErrorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    gap: 12,
+  },
+  brandsErrorText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  brandsRetryBtn: {
+    backgroundColor: '#EF4444',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  brandsRetryText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
   brandChipsContainer: {
     paddingHorizontal: 16,
     gap: 8,
   },
   brandChip: {
+    flexShrink: 0,
     paddingHorizontal: 14,
     paddingVertical: 7,
+    minHeight: 34,
+    justifyContent: 'center',
     borderRadius: 20,
     borderWidth: 1,
     borderColor: '#CBD5E1',
@@ -946,7 +1416,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingHorizontal: 16,
-    paddingBottom: 90,
+    paddingBottom: 110,
   },
   card: {
     borderRadius: 16,
@@ -958,8 +1428,13 @@ const styles = StyleSheet.create({
   mediaContainer: {
     height: 180,
     width: '100%',
-    backgroundColor: '#000',
+    backgroundColor: '#0F172A',
     position: 'relative',
+  },
+  reelFallbackContainer: {
+    backgroundColor: '#1E293B',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   mediaImage: {
     width: '100%',
@@ -1186,28 +1661,129 @@ const styles = StyleSheet.create({
     height: 70,
     textAlignVertical: 'top',
   },
-  dishChipsRow: {
-    marginVertical: 4,
-  },
-  dishChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
+  selectedDishCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
-    marginRight: 8,
+    marginTop: 6,
   },
-  dishChipSelected: {
-    backgroundColor: '#EF4444',
-    borderColor: '#EF4444',
+  selectedDishIconBox: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    backgroundColor: 'rgba(239, 68, 68, 0.1)',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  dishChipText: {
-    fontSize: 12,
-    color: '#64748B',
-  },
-  dishChipTextSelected: {
-    color: '#FFF',
+  selectedDishName: {
+    fontSize: 13,
     fontWeight: '700',
+  },
+  selectedDishSub: {
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 2,
+  },
+  removeDishBtn: {
+    padding: 4,
+  },
+  tagDishBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 14,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    marginTop: 6,
+  },
+  tagDishBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  uploadProgressContainer: {
+    marginTop: 16,
+    marginBottom: 4,
+  },
+  progressStatusRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  progressStatusText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  progressPercentText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  uploadProgressBarTrack: {
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#E2E8F0',
+    overflow: 'hidden',
+  },
+  uploadProgressBarFill: {
+    height: '100%',
+    borderRadius: 4,
+    backgroundColor: '#EF4444',
+  },
+  submittingBtnContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  dishPickerSheet: {
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    maxHeight: '80%',
+    padding: 16,
+  },
+  dishPickerSubtitle: {
+    fontSize: 11,
+    marginTop: 2,
+  },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginVertical: 12,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 13,
+    padding: 0,
+  },
+  dishPickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+    borderBottomWidth: 1,
+    borderRadius: 8,
+  },
+  dishPickerRowName: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  dishPickerRowSub: {
+    fontSize: 11,
+    marginTop: 3,
+  },
+  dishPickerEmpty: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 40,
+  },
+  dishPickerEmptyText: {
+    fontSize: 13,
+    marginTop: 8,
   },
   switchRow: {
     flexDirection: 'row',

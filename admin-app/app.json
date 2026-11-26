@@ -1,18 +1,18 @@
 {
   "expo": {
-    "name": "GetFood Manager",
-    "slug": "getfood-manager",
-    "version": "1.0.0",
+    "name": "GetFood Partner",
+    "slug": "getfood-partner",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "splash": {
-      "image": "./assets/splash.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#0F172A"
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.getfood.manager"
     },
     "android": {
-      "package": "com.abdullah958.getfoodmanager",
+      "package": "com.getfood.manager",
+      "versionCode": 3,
       "adaptiveIcon": {
         "backgroundColor": "#0F172A",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -26,6 +26,10 @@
         "android.permission.VIBRATE",
         "android.permission.WAKE_LOCK",
         "android.permission.POST_NOTIFICATIONS"
+      ],
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.RECORD_AUDIO"
       ]
     },
     "plugins": [
@@ -43,15 +47,41 @@
         }
       ],
       "expo-font",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow GetFood Partner to access your photos and videos to upload dish and reel media.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#0F172A"
+        }
+      ],
       "expo-status-bar"
     ],
     "web": {
       "favicon": "./assets/favicon.png"
     },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
     "updates": {
-      "enabled": false,
+      "enabled": true,
       "fallbackToCacheTimeout": 0,
-      "checkAutomatically": "NEVER"
-    }
+      "checkAutomatically": "ON_LOAD",
+      "url": "https://u.expo.dev/e42ae266-b7f4-491f-bd81-91f4c5cf362c"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "e42ae266-b7f4-491f-bd81-91f4c5cf362c"
+      }
+    },
+    "owner": "getfoods-team"
   }
 }

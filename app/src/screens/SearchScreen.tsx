@@ -154,11 +154,12 @@ export default function SearchScreen() {
 
     // Dynamically fetch top popular search tags from backend API
     api.get('/restaurants/popular-tags/')
-      .then((res) => {
-        if (res.data && Array.isArray(res.data.tags) && res.data.tags.length > 0) {
-          setPopularTags(res.data.tags);
-        } else if (res.data && Array.isArray(res.data.results) && res.data.results.length > 0) {
-          setPopularTags(res.data.results.map((r: any) => r.name));
+      .then((res: any) => {
+        const payload = res?.data || res;
+        if (payload && Array.isArray(payload.tags) && payload.tags.length > 0) {
+          setPopularTags(payload.tags);
+        } else if (payload && Array.isArray(payload.results) && payload.results.length > 0) {
+          setPopularTags(payload.results.map((r: any) => (typeof r === 'object' ? r.name : r)));
         } else {
           setPopularTags(getFallbackPopularTags(restaurants));
         }

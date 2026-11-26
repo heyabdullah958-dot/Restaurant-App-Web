@@ -1,5 +1,6 @@
 import { createSlice, createAsyncThunk, PayloadAction } from '@reduxjs/toolkit';
 import { fetchPlatformAnalytics, PlatformAnalyticsData } from '../services/api';
+import { logoutStaffThunk, setSessionExpired } from './authSlice';
 
 export interface AnalyticsState {
   data: PlatformAnalyticsData | null;
@@ -68,6 +69,11 @@ const analyticsSlice = createSlice({
       state.isRefreshing = false;
       state.error = (action.payload as string) || 'Failed to load analytics';
     });
+
+    // Cross-slice auth purge
+    builder.addCase(logoutStaffThunk.fulfilled, () => initialState);
+    builder.addCase(logoutStaffThunk.rejected, () => initialState);
+    builder.addCase(setSessionExpired, () => initialState);
   },
 });
 

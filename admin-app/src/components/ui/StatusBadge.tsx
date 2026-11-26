@@ -20,6 +20,7 @@ export type StatusType =
 
 export interface StatusBadgeProps {
   status: StatusType | string;
+  orderType?: string;
   label?: string;
   size?: 'sm' | 'md';
   style?: ViewStyle;
@@ -32,15 +33,28 @@ interface BadgeConfig {
   icon?: string;
 }
 
-export const getStatusConfig = (status: string): BadgeConfig => {
+export const getStatusConfig = (status: string, orderType?: string): BadgeConfig => {
+  const normalizedType = (orderType || '').toUpperCase();
+  const isPickup = normalizedType === 'PICKUP' || normalizedType === 'TAKEAWAY';
+  const isDineIn = normalizedType === 'DINE_IN';
+
   switch (status.toLowerCase()) {
     case 'received':
       return { label: 'Received', color: '#6366F1', bg: 'rgba(99, 102, 241, 0.12)', icon: '📥' };
     case 'preparing':
       return { label: 'Preparing', color: COLORS.branchManager.primary, bg: COLORS.primaryTint, icon: '🍳' };
     case 'out_for_delivery':
+      if (isPickup) {
+        return { label: 'Ready for Pickup', color: '#B45309', bg: '#FEF3C7', icon: '🛍️' };
+      }
       return { label: 'Out for Delivery', color: '#0284C7', bg: 'rgba(2, 132, 199, 0.12)', icon: '🛵' };
     case 'delivered':
+      if (isPickup) {
+        return { label: 'Picked Up', color: COLORS.success, bg: COLORS.successLight, icon: '✅' };
+      }
+      if (isDineIn) {
+        return { label: 'Served', color: COLORS.success, bg: COLORS.successLight, icon: '🍽️' };
+      }
       return { label: 'Delivered', color: COLORS.success, bg: COLORS.successLight, icon: '✅' };
     case 'cancelled':
       return { label: 'Cancelled', color: COLORS.danger, bg: COLORS.dangerLight, icon: '❌' };
@@ -67,11 +81,12 @@ export const getStatusConfig = (status: string): BadgeConfig => {
 
 export const StatusBadge: React.FC<StatusBadgeProps> = ({
   status,
+  orderType,
   label,
   size = 'md',
   style,
 }) => {
-  const config = getStatusConfig(status);
+  const config = getStatusConfig(status, orderType);
   const displayLabel = label || config.label;
   const isSmall = size === 'sm';
 

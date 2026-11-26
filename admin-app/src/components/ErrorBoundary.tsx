@@ -56,7 +56,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
 
             <Text style={styles.title}>System Recovery Mode</Text>
             <Text style={styles.subtitle}>
-              GetFood Manager encountered an unexpected exception during startup or render.
+              GetFood Partner encountered an unexpected exception during startup or render.
             </Text>
 
             {this.state.error ? (
@@ -71,7 +71,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
               onPress={this.handleRestart}
               activeOpacity={0.85}
             >
-              <Text style={styles.primaryButtonText}>🔄 Reload Manager App</Text>
+              <Text style={styles.primaryButtonText}>🔄 Reload GetFood Partner</Text>
             </TouchableOpacity>
 
             <TouchableOpacity

@@ -1,5 +1,6 @@
 import { createSlice, createAsyncThunk, PayloadAction } from '@reduxjs/toolkit';
-import { fetchOrders, updateOrderStatus, AdminOrder } from '../services/api';
+import { fetchOrders, updateOrderStatus, AdminOrder, FetchOrdersParams } from '../services/api';
+import { logoutStaffThunk, setSessionExpired } from './authSlice';
 
 export const STATUS_RANK: Record<string, number> = {
   received: 0,
@@ -27,9 +28,15 @@ const initialState: OrderState = {
 
 export const fetchOrdersThunk = createAsyncThunk(
   'orders/fetchOrders',
-  async (params: { isRefresh?: boolean } | undefined, { getState, rejectWithValue }) => {
+  async (
+    params: (FetchOrdersParams & { isRefresh?: boolean; silent?: boolean }) | undefined,
+    { getState, rejectWithValue }
+  ) => {
     try {
-      const response = await fetchOrders();
+      const { isRefresh: _isRefresh, silent: _silent, ...apiParams } = params || {};
+      const response = await fetchOrders(
+        Object.keys(apiParams).length > 0 ? apiParams : undefined
+      );
       const fetchedOrders = response.results || [];
       const state = getState() as { orders: OrderState };
       const currentOrders = state.orders.orders || [];
@@ -119,7 +126,10 @@ const orderSlice = createSlice({
     // Fetch Orders
     builder.addCase(fetchOrdersThunk.pending, (state, action) => {
       const isRefresh = action.meta.arg?.isRefresh;
-      if (isRefresh) {
+      const silent = action.meta.arg?.silent;
+      if (silent) {
+        // Silent background polling leaves spinners undisturbed
+      } else if (isRefresh) {
         state.isRefreshing = true;
       } else if (state.orders.length === 0) {
         state.isLoading = true;
@@ -152,6 +162,11 @@ const orderSlice = createSlice({
     builder.addCase(updateOrderStatusThunk.rejected, (state, action) => {
       state.error = (action.payload as string) || 'Failed to update order status';
     });
+
+    // Cross-slice auth purge
+    builder.addCase(logoutStaffThunk.fulfilled, () => initialState);
+    builder.addCase(logoutStaffThunk.rejected, () => initialState);
+    builder.addCase(setSessionExpired, () => initialState);
   },
 });
 

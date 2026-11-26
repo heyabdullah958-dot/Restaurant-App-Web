@@ -1,25 +1,35 @@
 import { createSlice, createAsyncThunk, PayloadAction } from '@reduxjs/toolkit';
 import {
   fetchCustomers,
+  fetchCustomerDetail,
   adjustCustomerLoyalty,
   CustomerProfile,
+  CustomerDetail,
+  sanitizeErrorMessage,
 } from '../services/api';
+import { logoutStaffThunk, setSessionExpired } from './authSlice';
 
 export interface CustomerState {
   customers: CustomerProfile[];
+  selectedCustomerDetail: CustomerDetail | null;
   isLoading: boolean;
   isRefreshing: boolean;
   isSubmitting: boolean;
+  isDetailLoading: boolean;
   error: string | null;
+  detailError: string | null;
   searchQuery: string;
 }
 
 const initialState: CustomerState = {
   customers: [],
+  selectedCustomerDetail: null,
   isLoading: false,
   isRefreshing: false,
   isSubmitting: false,
+  isDetailLoading: false,
   error: null,
+  detailError: null,
   searchQuery: '',
 };
 
@@ -33,8 +43,18 @@ export const fetchCustomersThunk = createAsyncThunk(
       const customers = await fetchCustomers(params?.search);
       return customers;
     } catch (err: any) {
-      const msg = err?.response?.data?.detail || err?.message || 'Failed to fetch customers';
-      return rejectWithValue(msg);
+      return rejectWithValue(sanitizeErrorMessage(err));
+    }
+  }
+);
+
+export const fetchCustomerDetailThunk = createAsyncThunk(
+  'customer/fetchCustomerDetail',
+  async (customerId: number, { rejectWithValue }) => {
+    try {
+      return await fetchCustomerDetail(customerId);
+    } catch (err: any) {
+      return rejectWithValue(sanitizeErrorMessage(err));
     }
   }
 );
@@ -53,8 +73,7 @@ export const adjustLoyaltyThunk = createAsyncThunk(
       const result = await adjustCustomerLoyalty(customerId, points, reason);
       return { customerId, newPoints: result.new_points };
     } catch (err: any) {
-      const msg = err?.response?.data?.error || err?.response?.data?.detail || err?.message || 'Failed to adjust loyalty points';
-      return rejectWithValue(msg);
+      return rejectWithValue(sanitizeErrorMessage(err));
     }
   }
 );
@@ -68,6 +87,12 @@ const customerSlice = createSlice({
     },
     clearCustomerError: (state) => {
       state.error = null;
+      state.detailError = null;
+    },
+    clearSelectedCustomerDetail: (state) => {
+      state.selectedCustomerDetail = null;
+      state.detailError = null;
+      state.isDetailLoading = false;
     },
   },
   extraReducers: (builder) => {
@@ -95,6 +120,24 @@ const customerSlice = createSlice({
       state.error = (action.payload as string) || 'Failed to load customers';
     });
 
+    // Fetch Customer Detail (Order History + Loyalty Audit Log)
+    builder.addCase(fetchCustomerDetailThunk.pending, (state) => {
+      state.isDetailLoading = true;
+      state.detailError = null;
+    });
+    builder.addCase(
+      fetchCustomerDetailThunk.fulfilled,
+      (state, action: PayloadAction<CustomerDetail>) => {
+        state.isDetailLoading = false;
+        state.selectedCustomerDetail = action.payload;
+        state.detailError = null;
+      }
+    );
+    builder.addCase(fetchCustomerDetailThunk.rejected, (state, action) => {
+      state.isDetailLoading = false;
+      state.detailError = (action.payload as string) || 'Failed to load customer details';
+    });
+
     // Adjust Loyalty
     builder.addCase(adjustLoyaltyThunk.pending, (state) => {
       state.isSubmitting = true;
@@ -108,14 +151,26 @@ const customerSlice = createSlice({
         if (index !== -1) {
           state.customers[index].loyalty_points = action.payload.newPoints;
         }
+        if (state.selectedCustomerDetail?.id === action.payload.customerId) {
+          state.selectedCustomerDetail.loyalty_points = action.payload.newPoints;
+        }
       }
     );
     builder.addCase(adjustLoyaltyThunk.rejected, (state, action) => {
       state.isSubmitting = false;
       state.error = (action.payload as string) || 'Failed to adjust loyalty points';
     });
+
+    // Cross-slice auth purge
+    builder.addCase(logoutStaffThunk.fulfilled, () => initialState);
+    builder.addCase(logoutStaffThunk.rejected, () => initialState);
+    builder.addCase(setSessionExpired, () => initialState);
   },
 });
 
-export const { setCustomerSearchQuery, clearCustomerError } = customerSlice.actions;
+export const {
+  setCustomerSearchQuery,
+  clearCustomerError,
+  clearSelectedCustomerDetail,
+} = customerSlice.actions;
 export default customerSlice.reducer;

@@ -1,6 +1,7 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import { Platform } from 'react-native';
 import api, { API_BASE_URL } from '../services/api';
+import { signOutGoogleSafely } from '../services/googleAuthService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import axios from 'axios';
 
@@ -185,6 +186,33 @@ const formatDRFErrorMessage = (error: any, fallback: string): string => {
   return error.message || fallback;
 };
 
+const persistAuthenticatedSession = async (
+  user: UserProfile,
+  token: string,
+  refreshToken: string
+): Promise<UserProfile> => {
+  api.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+
+  const hydratedUser: UserProfile = { ...user };
+  try {
+    const savedAddress = await AsyncStorage.getItem(`user_address_${hydratedUser.id}`);
+    if (savedAddress) {
+      hydratedUser.addresses = [savedAddress];
+    }
+  } catch (e) {}
+
+  try {
+    await purgeGuestSessionStorage();
+    await AsyncStorage.setItem('auth_token', token);
+    await AsyncStorage.setItem('refresh_token', refreshToken);
+    await AsyncStorage.setItem('user_profile', JSON.stringify(hydratedUser));
+  } catch (err) {
+    if (__DEV__) console.error('Failed to save token to AsyncStorage:', err);
+  }
+
+  return hydratedUser;
+};
+
 export const loginUser = createAsyncThunk<
   { user: UserProfile; token: string; refreshToken: string },
   { username: string; password: string },
@@ -216,27 +244,42 @@ export const loginUser = createAsyncThunk<
       } catch (profileErr) {
         if (!user) throw profileErr;
       }
-      
-      try {
-        const savedAddress = await AsyncStorage.getItem(`user_address_${user.id}`);
-        if (savedAddress) {
-          user.addresses = [savedAddress];
-        }
-      } catch (e) {}
 
-      // Save token & user profile locally
-      try {
-        await purgeGuestSessionStorage();
-        await AsyncStorage.setItem('auth_token', token);
-        await AsyncStorage.setItem('refresh_token', refreshToken);
-        await AsyncStorage.setItem('user_profile', JSON.stringify(user));
-      } catch (err) {
-        if (__DEV__) console.error('Failed to save token to AsyncStorage:', err);
-      }
-      
-      return { user, token, refreshToken };
+      const hydratedUser = await persistAuthenticatedSession(user, token, refreshToken);
+      return { user: hydratedUser, token, refreshToken };
     } catch (error: any) {
       const message = formatDRFErrorMessage(error, 'Login failed');
+      return rejectWithValue(message);
+    }
+  }
+);
+
+export const googleLoginUser = createAsyncThunk<
+  { user: UserProfile; token: string; refreshToken: string; isNewUser: boolean },
+  { idToken: string },
+  { rejectValue: string }
+>(
+  'user/googleLogin',
+  async ({ idToken }, { rejectWithValue }) => {
+    try {
+      const response = await api.post('/auth/google/', { id_token: idToken }) as any;
+      const responseData = response.data || response;
+      const payload = (responseData.data && responseData.data.user) ? responseData.data : responseData;
+      const { user, tokens, is_new_user } = payload;
+
+      if (!user || !tokens || !tokens.access || !tokens.refresh) {
+        throw new Error('Invalid Google authentication response from server');
+      }
+
+      const hydratedUser = await persistAuthenticatedSession(user, tokens.access, tokens.refresh);
+      return {
+        user: hydratedUser,
+        token: tokens.access,
+        refreshToken: tokens.refresh,
+        isNewUser: Boolean(is_new_user),
+      };
+    } catch (error: any) {
+      const message = formatDRFErrorMessage(error, 'Google Sign-In failed');
       return rejectWithValue(message);
     }
   }
@@ -260,22 +303,8 @@ export const registerUser = createAsyncThunk<
         throw new Error('Invalid registration response from server');
       }
       
-      const token = tokens.access;
-      
-      // Set default auth header
-      api.defaults.headers.common['Authorization'] = `Bearer ${token}`;
-      
-      // Save token & user profile locally
-      try {
-        await purgeGuestSessionStorage();
-        await AsyncStorage.setItem('auth_token', token);
-        await AsyncStorage.setItem('refresh_token', tokens.refresh);
-        await AsyncStorage.setItem('user_profile', JSON.stringify(user));
-      } catch (err) {
-        if (__DEV__) console.error('Failed to save token to AsyncStorage:', err);
-      }
-      
-      return { user, token, refreshToken: tokens.refresh };
+      const hydratedUser = await persistAuthenticatedSession(user, tokens.access, tokens.refresh);
+      return { user: hydratedUser, token: tokens.access, refreshToken: tokens.refresh };
     } catch (error: any) {
       const message = formatDRFErrorMessage(error, 'Registration failed');
       return rejectWithValue(message);
@@ -424,6 +453,7 @@ export const logoutUser = createAsyncThunk<
   'user/logout',
   async (_, { dispatch }) => {
     delete api.defaults.headers.common['Authorization'];
+    await signOutGoogleSafely();
     try {
       await purgeGuestSessionStorage();
       await AsyncStorage.removeItem('auth_token');
@@ -433,6 +463,33 @@ export const logoutUser = createAsyncThunk<
       if (__DEV__) console.error('Failed to remove token from AsyncStorage:', err);
     }
     dispatch(logout());
+  }
+);
+
+export const deleteAccount = createAsyncThunk<
+  void,
+  void,
+  { rejectValue: string }
+>(
+  'user/deleteAccount',
+  async (_, { dispatch, rejectWithValue }) => {
+    try {
+      await api.delete('/users/profile/');
+      delete api.defaults.headers.common['Authorization'];
+      await signOutGoogleSafely();
+      try {
+        await purgeGuestSessionStorage();
+        await AsyncStorage.removeItem('auth_token');
+        await AsyncStorage.removeItem('refresh_token');
+        await AsyncStorage.removeItem('user_profile');
+      } catch (err) {
+        if (__DEV__) console.error('Failed to clear storage during account deletion:', err);
+      }
+      dispatch(logout());
+    } catch (error: any) {
+      const message = formatDRFErrorMessage(error, 'Failed to delete account');
+      return rejectWithValue(message);
+    }
   }
 );
 
@@ -505,6 +562,22 @@ const userSlice = createSlice({
         state.loading = false;
         state.error = action.payload || 'Login failed';
       })
+      // Google Login
+      .addCase(googleLoginUser.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(googleLoginUser.fulfilled, (state, action) => {
+        state.loading = false;
+        state.user = action.payload.user;
+        state.token = action.payload.token;
+        state.refreshToken = action.payload.refreshToken;
+        state.isAuthenticated = true;
+      })
+      .addCase(googleLoginUser.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload || 'Google Sign-In failed';
+      })
       // Register
       .addCase(registerUser.pending, (state) => {
         state.loading = true;
@@ -553,6 +626,22 @@ const userSlice = createSlice({
       .addCase(updateProfile.rejected, (state, action) => {
         state.loading = false;
         state.error = action.payload || 'Update failed';
+      })
+      // Delete Account
+      .addCase(deleteAccount.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(deleteAccount.fulfilled, (state) => {
+        state.loading = false;
+        state.user = null;
+        state.token = null;
+        state.refreshToken = null;
+        state.isAuthenticated = false;
+      })
+      .addCase(deleteAccount.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload || 'Failed to delete account';
       });
   },
 });

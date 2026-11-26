@@ -193,6 +193,7 @@ export const isPublicUrl = (url, method = 'get') => {
 
   const publicPatterns = [
     '/auth/login',
+    '/auth/google',
     '/auth/register',
     '/auth/guest',
     '/auth/refresh',

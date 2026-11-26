@@ -10,9 +10,9 @@ import {
   clearStoredTokens,
   decodeToken,
   JWTPayload,
-  setSessionExpiredHandler,
   sanitizeErrorMessage,
 } from '../services/api';
+import { alertService } from '../services/NewOrderAlertService';
 
 export interface StaffUser {
   id: number;
@@ -21,6 +21,7 @@ export interface StaffUser {
   isSuperuser: boolean;
   mustChangePassword?: boolean;
   restaurantId?: number | null;
+  restaurantName?: string | null;
   branchId?: number | null;
 }
 
@@ -110,6 +111,7 @@ export const loginStaffThunk = createAsyncThunk(
 export const logoutStaffThunk = createAsyncThunk(
   'auth/logoutStaff',
   async (_, { getState }) => {
+    alertService.clearAlert();
     const state = getState() as { auth: AuthState };
     if (state.auth.refreshToken) {
       await logoutStaff(state.auth.refreshToken);
@@ -216,6 +218,24 @@ const authSlice = createSlice({
     clearAuthError: (state) => {
       state.error = null;
     },
+    completeFirstPasswordChange: (
+      state,
+      action: PayloadAction<{ token?: string; refreshToken?: string } | undefined>
+    ) => {
+      if (state.user) {
+        state.user = { ...state.user, mustChangePassword: false };
+      }
+      if (action.payload?.token) {
+        state.token = action.payload.token;
+      }
+      if (action.payload?.refreshToken) {
+        state.refreshToken = action.payload.refreshToken;
+      }
+      if (state.user && state.token) {
+        state.isAuthenticated = true;
+      }
+      state.error = null;
+    },
   },
   extraReducers: (builder) => {
     // Login
@@ -225,8 +245,9 @@ const authSlice = createSlice({
       state.sessionExpired = false;
     });
     builder.addCase(loginStaffThunk.fulfilled, (state, action) => {
+      const mustChange = Boolean(action.payload.user.mustChangePassword);
       state.isLoading = false;
-      state.isAuthenticated = true;
+      state.isAuthenticated = !mustChange;
       state.user = action.payload.user;
       state.token = action.payload.token;
       state.refreshToken = action.payload.refreshToken;
@@ -254,6 +275,18 @@ const authSlice = createSlice({
       state.sessionExpired = false;
       state.error = null;
     });
+    builder.addCase(logoutStaffThunk.rejected, (state) => {
+      state.user = null;
+      state.token = null;
+      state.refreshToken = null;
+      state.isAuthenticated = false;
+      state.isLoading = false;
+      state.role = null;
+      state.restaurantId = null;
+      state.branchId = null;
+      state.sessionExpired = false;
+      state.error = null;
+    });
 
     // Load Saved Session
     builder.addCase(loadSavedSessionThunk.pending, (state) => {
@@ -261,8 +294,9 @@ const authSlice = createSlice({
       state.error = null;
     });
     builder.addCase(loadSavedSessionThunk.fulfilled, (state, action) => {
+      const mustChange = Boolean(action.payload.user.mustChangePassword);
       state.isLoading = false;
-      state.isAuthenticated = true;
+      state.isAuthenticated = !mustChange;
       state.user = action.payload.user;
       state.token = action.payload.token;
       state.refreshToken = action.payload.refreshToken;
@@ -283,11 +317,6 @@ const authSlice = createSlice({
   },
 });
 
-export const { setSessionExpired, clearAuthError } = authSlice.actions;
-
-// Wire up session expired handler with API interceptor
-setSessionExpiredHandler(() => {
-  // Store dispatch handled in component/store setup
-});
+export const { setSessionExpired, clearAuthError, completeFirstPasswordChange } = authSlice.actions;
 
 export default authSlice.reducer;

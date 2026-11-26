@@ -10,11 +10,13 @@ import {
   MenuCategoryData,
   MenuItemData,
 } from '../services/api';
+import { logoutStaffThunk, setSessionExpired } from './authSlice';
 
 export interface MenuState {
   categories: MenuCategoryData[];
   selectedBrandId: number | null;
   selectedBrandSlug: string;
+  activeRequestId: string | null;
   isLoading: boolean;
   isRefreshing: boolean;
   error: string | null;
@@ -25,6 +27,7 @@ const initialState: MenuState = {
   categories: [],
   selectedBrandId: null,
   selectedBrandSlug: 'jushhpk',
+  activeRequestId: null,
   isLoading: false,
   isRefreshing: false,
   error: null,
@@ -69,7 +72,7 @@ export const toggleItemAvailabilityThunk = createAsyncThunk(
       menuItemId,
       isAvailable,
     }: {
-      branchId: number;
+      branchId?: number | null;
       menuItemId: number;
       isAvailable: boolean;
     },
@@ -154,8 +157,21 @@ const menuSlice = createSlice({
       state,
       action: PayloadAction<{ brandId: number | null; brandSlug: string }>
     ) => {
+      const slugChanged = state.selectedBrandSlug !== action.payload.brandSlug;
+      const idChanged =
+        state.selectedBrandId !== null &&
+        action.payload.brandId !== null &&
+        state.selectedBrandId !== action.payload.brandId;
+      const changed = slugChanged || idChanged;
       state.selectedBrandId = action.payload.brandId;
       state.selectedBrandSlug = action.payload.brandSlug;
+      if (changed) {
+        state.activeRequestId = '__brand_switched__';
+        state.categories = [];
+        state.error = null;
+        state.isLoading = true;
+        state.isRefreshing = false;
+      }
     },
     setSearchTerm: (state, action: PayloadAction<string>) => {
       state.searchTerm = action.payload;
@@ -180,6 +196,7 @@ const menuSlice = createSlice({
   extraReducers: (builder) => {
     // Fetch Menu
     builder.addCase(fetchMenuThunk.pending, (state, action) => {
+      state.activeRequestId = action.meta.requestId;
       if (action.meta.arg?.isRefresh) {
         state.isRefreshing = true;
       } else {
@@ -187,13 +204,19 @@ const menuSlice = createSlice({
       }
       state.error = null;
     });
-    builder.addCase(fetchMenuThunk.fulfilled, (state, action: PayloadAction<MenuCategoryData[]>) => {
+    builder.addCase(fetchMenuThunk.fulfilled, (state, action) => {
+      if (state.activeRequestId && state.activeRequestId !== action.meta.requestId) {
+        return;
+      }
       state.isLoading = false;
       state.isRefreshing = false;
       state.categories = action.payload;
       state.error = null;
     });
     builder.addCase(fetchMenuThunk.rejected, (state, action) => {
+      if (state.activeRequestId && state.activeRequestId !== action.meta.requestId) {
+        return;
+      }
       state.isLoading = false;
       state.isRefreshing = false;
       state.error = (action.payload as string) || 'Failed to load menu';
@@ -210,6 +233,24 @@ const menuSlice = createSlice({
         cat.items = cat.items.filter((item) => item.id !== action.payload);
       });
     });
+
+    // Update Item
+    builder.addCase(updateItemThunk.fulfilled, (state, action) => {
+      const updated = action.payload;
+      if (updated && updated.id) {
+        state.categories.forEach((cat) => {
+          const idx = cat.items.findIndex((it) => it.id === updated.id);
+          if (idx !== -1) {
+            cat.items[idx] = { ...cat.items[idx], ...updated };
+          }
+        });
+      }
+    });
+
+    // Cross-slice auth purge
+    builder.addCase(logoutStaffThunk.fulfilled, () => initialState);
+    builder.addCase(logoutStaffThunk.rejected, () => initialState);
+    builder.addCase(setSessionExpired, () => initialState);
   },
 });
 

@@ -1,6 +1,7 @@
 {
   "cli": {
-    "version": ">= 19.1.0"
+    "version": ">= 19.1.0",
+    "appVersionSource": "local"
   },
   "build": {
     "development": {
@@ -8,7 +9,8 @@
       "distribution": "internal",
       "env": {
         "EXPO_PUBLIC_API_URL": "https://getfoodpk-fd9b20442fcf.herokuapp.com/api"
-      }
+      },
+      "channel": "development"
     },
     "preview": {
       "channel": "preview",
@@ -23,6 +25,10 @@
     },
     "production": {
       "channel": "production",
+      "autoIncrement": false,
+      "android": {
+        "buildType": "app-bundle"
+      },
       "env": {
         "EXPO_PUBLIC_API_URL": "https://getfoodpk-fd9b20442fcf.herokuapp.com/api"
       }

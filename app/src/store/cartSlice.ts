@@ -49,6 +49,7 @@ export interface AppliedPromo {
 export interface CartState {
   items: CartItem[];
   restaurantId: number | null;
+  selectedBranchId: number | null;
   totalQuantity: number;
   totalAmount: number;
   fulfillmentMode: 'DELIVERY' | 'TAKEAWAY' | 'DINE_IN';
@@ -62,6 +63,7 @@ export interface CartState {
 const initialState: CartState = {
   items: [],
   restaurantId: null,
+  selectedBranchId: null,
   totalQuantity: 0,
   totalAmount: 0,
   fulfillmentMode: 'DELIVERY',
@@ -96,6 +98,13 @@ const cartSlice = createSlice({
     setFulfillmentMode(state, action: PayloadAction<'DELIVERY' | 'TAKEAWAY' | 'DINE_IN'>) {
       state.fulfillmentMode = action.payload;
     },
+    setCartBranchId(state, action: PayloadAction<{ restaurantId: number; branchId: number | null }>) {
+      const { restaurantId, branchId } = action.payload;
+      // Only update branch when cart is empty or already belongs to the same restaurant
+      if (state.items.length === 0 || state.restaurantId === null || state.restaurantId === restaurantId) {
+        state.selectedBranchId = branchId;
+      }
+    },
     setTableNumber(state, action: PayloadAction<string>) {
       state.tableNumber = action.payload;
     },
@@ -120,12 +129,13 @@ const cartSlice = createSlice({
     setRedeemedLoyaltyPoints(state, action: PayloadAction<number>) {
       state.redeemedLoyaltyPoints = Math.max(0, action.payload);
     },
-    addItemToCart(state, action: PayloadAction<{ item: CartItem; restaurantId: number }>) {
-      const { item, restaurantId } = action.payload;
+    addItemToCart(state, action: PayloadAction<{ item: CartItem; restaurantId: number; branchId?: number | null }>) {
+      const { item, restaurantId, branchId } = action.payload;
       
       // If adding an item from a different restaurant, reset cart for the new restaurant
       if (state.restaurantId && state.restaurantId !== restaurantId) {
         state.items = [];
+        state.selectedBranchId = null;
         state.totalQuantity = 0;
         state.totalAmount = 0;
         state.appliedPromo = null;
@@ -135,6 +145,9 @@ const cartSlice = createSlice({
       }
       
       state.restaurantId = restaurantId;
+      if (branchId !== undefined) {
+        state.selectedBranchId = branchId;
+      }
 
       const itemKey = item.cartKey || buildCartKey(item.id, item.selectedOptions, item.special_notes, item.selectedVariant?.name || item.selectedVariant?.id || item.selectedVariant);
       const existingItem = state.items.find(
@@ -174,6 +187,7 @@ const cartSlice = createSlice({
 
       if (state.items.length === 0) {
         state.restaurantId = null;
+        state.selectedBranchId = null;
         state.useLoyaltyPoints = false;
         state.redeemedLoyaltyPoints = 0;
       }
@@ -197,6 +211,7 @@ const cartSlice = createSlice({
     clearCart(state) {
       state.items = [];
       state.restaurantId = null;
+      state.selectedBranchId = null;
       state.totalQuantity = 0;
       state.totalAmount = 0;
       state.appliedPromo = null;
@@ -209,6 +224,7 @@ const cartSlice = createSlice({
     const resetCartState = (state: any) => {
       state.items = [];
       state.restaurantId = null;
+      state.selectedBranchId = null;
       state.totalQuantity = 0;
       state.totalAmount = 0;
       state.fulfillmentMode = 'DELIVERY';
@@ -227,6 +243,7 @@ const cartSlice = createSlice({
 
 export const {
   setFulfillmentMode,
+  setCartBranchId,
   setTableNumber,
   applyPromo,
   removePromo,

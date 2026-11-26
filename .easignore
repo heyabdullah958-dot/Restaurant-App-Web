@@ -1,0 +1,38 @@
+# EAS Monorepo Archive Filter
+# Exclude everything outside app/ and admin-app/ (including .claude symlinks, backend, websites, root APKs/media)
+*
+!app
+!app/**
+!admin-app
+!admin-app/**
+
+# Dependencies & Expo generated artifacts inside app/ and admin-app/
+node_modules
+dist
+web-build
+expo-env.d.ts
+.kotlin
+**/.expo
+*.orig.*
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.mobileprovision
+.metro-health-check*
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+.DS_Store
+*.pem
+.env
+.env.*
+*.tsbuildinfo
+app/ios
+app/android
+admin-app/ios
+admin-app/android
+*.apk
+*.aab
+*.log

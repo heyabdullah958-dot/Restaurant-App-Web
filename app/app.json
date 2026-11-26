@@ -1,23 +1,18 @@
 {
   "expo": {
     "name": "GetFood",
-    "slug": "yooo",
-    "version": "1.0.4",
+    "slug": "getfood",
+    "version": "1.0.7",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
-    "splash": {
-      "image": "./assets/splash.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#FCF3E4"
-    },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.abdullah958.getfood"
+      "bundleIdentifier": "com.getfood.customer"
     },
     "android": {
-      "package": "com.abdullah958.getfood",
-      "versionCode": 6,
+      "package": "com.getfood.customer",
+      "versionCode": 10,
       "adaptiveIcon": {
         "backgroundColor": "#E94124",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -26,16 +21,6 @@
       },
       "predictiveBackGestureEnabled": false,
       "softwareKeyboardLayoutMode": "pan",
-      "androidNavigationBar": {
-        "visible": "always",
-        "barStyle": "dark-content",
-        "backgroundColor": "#FFFFFF"
-      },
-      "config": {
-        "googleMaps": {
-          "apiKey": "DUMMY_API_KEY_PREVENT_CRASH"
-        }
-      },
       "permissions": [
         "android.permission.INTERNET",
         "android.permission.ACCESS_NETWORK_STATE",
@@ -44,17 +29,14 @@
         "android.permission.VIBRATE",
         "android.permission.WAKE_LOCK",
         "android.permission.POST_NOTIFICATIONS"
+      ],
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW"
       ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
     },
-    "extra": {
-      "eas": {
-        "projectId": "61e77707-45e4-4c06-895b-8a7cfc3462aa"
-      }
-    },
-    "owner": "helllloos-team",
     "plugins": [
       [
         "expo-build-properties",
@@ -73,7 +55,21 @@
       [
         "expo-location",
         {
-          "locationAlwaysAndWhenInUsePermission": "Allow GetFood to use your location to find nearby restaurants."
+          "locationWhenInUsePermission": "Allow GetFood to use your location to find nearby outlets and set delivery addresses."
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#FCF3E4"
+        }
+      ],
+      [
+        "@react-native-google-signin/google-signin",
+        {
+          "iosUrlScheme": "com.googleusercontent.apps.getfood-placeholder"
         }
       ],
       "expo-status-bar"
@@ -82,10 +78,16 @@
       "policy": "appVersion"
     },
     "updates": {
-      "enabled": false,
+      "enabled": true,
       "fallbackToCacheTimeout": 0,
-      "checkAutomatically": "NEVER",
-      "url": "https://u.expo.dev/61e77707-45e4-4c06-895b-8a7cfc3462aa"
-    }
+      "checkAutomatically": "ON_LOAD",
+      "url": "https://u.expo.dev/c1da686d-cb00-4830-a158-da9a0e144f84"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "c1da686d-cb00-4830-a158-da9a0e144f84"
+      }
+    },
+    "owner": "getfoods-team"
   }
 }

@@ -9,6 +9,7 @@ import tenantReducer from './tenantSlice';
 import customerReducer from './customerSlice';
 import promoReducer from './promoSlice';
 import { setSessionExpiredHandler } from '../services/api';
+import { alertService } from '../services/NewOrderAlertService';
 
 export const store = configureStore({
   reducer: {
@@ -25,6 +26,7 @@ export const store = configureStore({
 
 // Wire API 401 interceptor session expiration to Redux store
 setSessionExpiredHandler(() => {
+  alertService.clearAlert();
   store.dispatch(setSessionExpired());
 });
 

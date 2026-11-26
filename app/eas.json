@@ -1,6 +1,7 @@
 {
   "cli": {
-    "version": ">= 19.1.0"
+    "version": ">= 19.1.0",
+    "appVersionSource": "local"
   },
   "build": {
     "development": {
@@ -8,8 +9,10 @@
       "distribution": "internal",
       "env": {
         "EXPO_PUBLIC_API_URL": "https://getfoodpk-fd9b20442fcf.herokuapp.com/api",
+        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "423806338167-hl8v10lvnthnd4n08h3bjj0je5g6uobv.apps.googleusercontent.com",
         "EXPO_ROUTER_DISABLE_RN_NAVIGATION_CHECK": "1"
-      }
+      },
+      "channel": "development"
     },
     "preview": {
       "channel": "preview",
@@ -20,13 +23,19 @@
       "env": {
         "GRADLE_OPTS": "-Xmx4g -XX:MaxMetaspaceSize=1g -Dorg.gradle.parallel=false -Dorg.gradle.daemon=false",
         "EXPO_PUBLIC_API_URL": "https://getfoodpk-fd9b20442fcf.herokuapp.com/api",
+        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "423806338167-hl8v10lvnthnd4n08h3bjj0je5g6uobv.apps.googleusercontent.com",
         "EXPO_ROUTER_DISABLE_RN_NAVIGATION_CHECK": "1"
       }
     },
     "production": {
       "channel": "production",
+      "autoIncrement": false,
+      "android": {
+        "buildType": "app-bundle"
+      },
       "env": {
         "EXPO_PUBLIC_API_URL": "https://getfoodpk-fd9b20442fcf.herokuapp.com/api",
+        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "423806338167-hl8v10lvnthnd4n08h3bjj0je5g6uobv.apps.googleusercontent.com",
         "EXPO_ROUTER_DISABLE_RN_NAVIGATION_CHECK": "1"
       }
     }

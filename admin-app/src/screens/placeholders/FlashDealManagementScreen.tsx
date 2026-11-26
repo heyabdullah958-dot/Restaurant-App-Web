@@ -1,9 +1,8 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
   StyleSheet,
-  SafeAreaView,
   StatusBar,
   FlatList,
   TouchableOpacity,
@@ -14,8 +13,10 @@ import {
   Alert,
   Switch,
   ScrollView,
+  KeyboardAvoidingView,
   Platform,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { COLORS, SPACING, RADIUS, SHADOWS } from '../../theme';
 import { useAppDispatch, useAppSelector } from '../../store';
 import {
@@ -24,8 +25,21 @@ import {
   updateFlashDealThunk,
   deleteFlashDealThunk,
 } from '../../store/promoSlice';
-import { FlashDeal, api, fetchRestaurants } from '../../services/api';
-import { Card, formatHumanDateTime, LoadingState, ErrorState, EmptyState, DateTimePickerModal } from '../../components/ui';
+import { FlashDeal, api, fetchRestaurants, sanitizeErrorMessage } from '../../services/api';
+import {
+  Card,
+  ConfirmModal,
+  formatHumanDateTime,
+  LoadingState,
+  ErrorState,
+  EmptyState,
+  DateTimePickerModal,
+} from '../../components/ui';
+
+const formatBrandName = (name?: string | null, slug?: string | null): string => {
+  if (slug === 'dineatblue' || /dine\s*at\s*blue/i.test(name || '')) return 'Blue';
+  return name || 'Brand';
+};
 
 const DAYS_OF_WEEK = [
   { key: 'MON', label: 'Mon' },
@@ -56,14 +70,14 @@ const formatTimeLabel = (timeStr: string) => {
 
 const getDealStatus = (deal: FlashDeal) => {
   if (!deal.is_active) {
-    return { label: 'DISABLED', bg: 'rgba(148, 163, 184, 0.15)', text: '#94a3b8', border: '#475569', icon: '⚪' };
+    return { label: 'DISABLED', bg: 'rgba(148, 163, 184, 0.15)', text: '#CBD5E1', border: '#64748B', icon: '⚪' };
   }
   if (deal.is_currently_active !== undefined) {
     if (deal.is_currently_active) {
-      return { label: 'LIVE NOW', bg: 'rgba(34, 197, 94, 0.15)', text: '#22c55e', border: '#22c55e', icon: '🟢' };
+      return { label: 'LIVE NOW', bg: 'rgba(34, 197, 94, 0.15)', text: '#4ADE80', border: '#22C55E', icon: '🟢' };
     }
     if (deal.timing_type === 'RECURRING_DAILY') {
-      return { label: 'SCHEDULED (Daily)', bg: 'rgba(245, 158, 11, 0.15)', text: '#f59e0b', border: '#f59e0b', icon: '🌙' };
+      return { label: 'SCHEDULED (Daily)', bg: 'rgba(245, 158, 11, 0.15)', text: '#FBBF24', border: '#F59E0B', icon: '🌙' };
     }
   }
   const now = new Date();
@@ -71,12 +85,12 @@ const getDealStatus = (deal: FlashDeal) => {
   const end = deal.end_time ? new Date(deal.end_time) : new Date(now.getTime() + 86400000);
 
   if (end < now) {
-    return { label: 'EXPIRED', bg: 'rgba(239, 68, 68, 0.15)', text: '#ef4444', border: '#ef4444', icon: '🔴' };
+    return { label: 'EXPIRED', bg: 'rgba(239, 68, 68, 0.18)', text: '#FCA5A5', border: '#F87171', icon: '🔴' };
   }
   if (start > now) {
-    return { label: 'SCHEDULED', bg: 'rgba(245, 158, 11, 0.15)', text: '#f59e0b', border: '#f59e0b', icon: '🟡' };
+    return { label: 'SCHEDULED', bg: 'rgba(245, 158, 11, 0.15)', text: '#FBBF24', border: '#F59E0B', icon: '🟡' };
   }
-  return { label: 'LIVE NOW', bg: 'rgba(34, 197, 94, 0.15)', text: '#22c55e', border: '#22c55e', icon: '🟢' };
+  return { label: 'LIVE NOW', bg: 'rgba(34, 197, 94, 0.15)', text: '#4ADE80', border: '#22C55E', icon: '🟢' };
 };
 
 const STEPS = [
@@ -96,6 +110,10 @@ export const FlashDealManagementScreen = () => {
   const [editingDeal, setEditingDeal] = useState<FlashDeal | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // Delete Confirmation State
+  const [deleteTarget, setDeleteTarget] = useState<FlashDeal | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
   // Form State
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -103,13 +121,14 @@ export const FlashDealManagementScreen = () => {
   const [discountValue, setDiscountValue] = useState('25');
   const [maxDiscount, setMaxDiscount] = useState('');
   const [minSubtotal, setMinSubtotal] = useState('');
-  
+
   // Scope State
   const [restaurantsList, setRestaurantsList] = useState<any[]>([]);
+  const [restaurantsError, setRestaurantsError] = useState<string | null>(null);
   const [selectedBrandId, setSelectedBrandId] = useState<number | null>(null);
   const [selectedBranchId, setSelectedBranchId] = useState<number | null>(null);
-  const [orderMode, setOrderMode] = useState<'ALL' | 'DELIVERY' | 'DINE_IN'>('ALL');
-  
+  const [orderMode, setOrderMode] = useState<'ALL' | 'DELIVERY' | 'PICKUP' | 'DINE_IN'>('ALL');
+
   // Item Scope State
   const [itemScopeType, setItemScopeType] = useState<'ENTIRE_MENU' | 'CATEGORY' | 'SPECIFIC_ITEMS'>('ENTIRE_MENU');
   const [brandCategories, setBrandCategories] = useState<any[]>([]);
@@ -136,20 +155,26 @@ export const FlashDealManagementScreen = () => {
   const [priority, setPriority] = useState('0');
   const [maxOrders, setMaxOrders] = useState('0');
   const [redemptionResetFrequency, setRedemptionResetFrequency] = useState<'DAILY' | 'LIFETIME'>('DAILY');
-  
+
   const [pickerTarget, setPickerTarget] = useState<'start' | 'end' | 'valid_from' | 'valid_until' | null>(null);
+
+  const loadRestaurants = useCallback(async () => {
+    setRestaurantsError(null);
+    try {
+      const res = await fetchRestaurants();
+      const list = Array.isArray(res) ? res : res?.results || [];
+      setRestaurantsList(
+        list.map((r: any) => ({ ...r, name: formatBrandName(r.name, r.slug) }))
+      );
+    } catch (e: any) {
+      setRestaurantsError(sanitizeErrorMessage(e));
+    }
+  }, []);
 
   useEffect(() => {
     dispatch(fetchFlashDealsThunk());
     loadRestaurants();
-  }, [dispatch]);
-
-  const loadRestaurants = async () => {
-    try {
-      const res = await fetchRestaurants();
-      setRestaurantsList(res.results || []);
-    } catch (e) {}
-  };
+  }, [dispatch, loadRestaurants]);
 
   // Load menu items & categories when brand selection changes
   useEffect(() => {
@@ -174,7 +199,7 @@ export const FlashDealManagementScreen = () => {
         });
       });
       setBrandMenuItems(items);
-    } catch (e) {
+    } catch {
       setBrandCategories([]);
       setBrandMenuItems([]);
     } finally {
@@ -205,13 +230,30 @@ export const FlashDealManagementScreen = () => {
     loadRestaurants();
   };
 
-  const handleToggleActive = (deal: FlashDeal) => {
-    dispatch(
-      updateFlashDealThunk({
-        id: deal.id,
-        data: { is_active: !deal.is_active },
-      })
-    );
+  const handleToggleActive = async (deal: FlashDeal) => {
+    try {
+      await dispatch(
+        updateFlashDealThunk({
+          id: deal.id,
+          data: { is_active: !deal.is_active },
+        })
+      ).unwrap();
+    } catch (err: any) {
+      Alert.alert(
+        'Toggle Failed',
+        typeof err === 'string' ? err : err?.message || 'Could not update deal status.'
+      );
+    }
+  };
+
+  const handleSelectBrand = (brandId: number | null) => {
+    if (brandId !== selectedBrandId) {
+      setSelectedBrandId(brandId);
+      setSelectedBranchId(null);
+      setSelectedCategoryIds([]);
+      setSelectedMenuItemIds([]);
+      setSearchItemQuery('');
+    }
   };
 
   const openAddModal = () => {
@@ -259,7 +301,8 @@ export const FlashDealManagementScreen = () => {
     setMinSubtotal(deal.min_subtotal ? String(deal.min_subtotal) : '');
     setSelectedBrandId(deal.restaurant || null);
     setSelectedBranchId(deal.branch || null);
-    setOrderMode(deal.order_mode || (deal.is_dine_in_only ? 'DINE_IN' : 'ALL'));
+    const rawMode = (deal.order_mode || (deal.is_dine_in_only ? 'DINE_IN' : 'ALL')).toUpperCase();
+    setOrderMode((rawMode === 'TAKEAWAY' ? 'PICKUP' : rawMode) as 'ALL' | 'DELIVERY' | 'PICKUP' | 'DINE_IN');
     setItemScopeType(deal.item_scope_type || 'ENTIRE_MENU');
     setSelectedCategoryIds(deal.categories || []);
     setSelectedMenuItemIds(deal.menu_items || []);
@@ -296,6 +339,38 @@ export const FlashDealManagementScreen = () => {
     );
   };
 
+  const validateNumericLimits = (): boolean => {
+    if (dealType === 'percentage' && maxDiscount.trim() !== '') {
+      const mDisc = Number(maxDiscount.trim());
+      if (!Number.isFinite(mDisc) || mDisc < 0) {
+        Alert.alert('Validation Error', 'Max discount cap must be 0 or greater.');
+        return false;
+      }
+    }
+    if (minSubtotal.trim() !== '') {
+      const minSub = Number(minSubtotal.trim());
+      if (!Number.isFinite(minSub) || minSub < 0) {
+        Alert.alert('Validation Error', 'Min subtotal must be 0 or greater.');
+        return false;
+      }
+    }
+    if (maxOrders.trim() !== '') {
+      const maxOrd = Number(maxOrders.trim());
+      if (!Number.isInteger(maxOrd) || maxOrd < 0) {
+        Alert.alert('Validation Error', 'Max orders cap must be a non-negative whole number.');
+        return false;
+      }
+    }
+    if (priority.trim() !== '') {
+      const prio = Number(priority.trim());
+      if (!Number.isInteger(prio) || prio < 0) {
+        Alert.alert('Validation Error', 'Priority rank must be a non-negative whole number.');
+        return false;
+      }
+    }
+    return true;
+  };
+
   const handleNextStep = () => {
     if (modalStep === 1) {
       if (!title.trim()) {
@@ -312,14 +387,16 @@ export const FlashDealManagementScreen = () => {
         return;
       }
     } else if (modalStep === 3) {
-      if (!discountValue.trim() || isNaN(Number(discountValue)) || Number(discountValue) <= 0) {
+      const val = Number(discountValue.trim());
+      if (!discountValue.trim() || !Number.isFinite(val) || val <= 0) {
         Alert.alert('Validation Error', 'Please enter a valid positive discount value.');
         return;
       }
-      if (dealType === 'percentage' && Number(discountValue) > 100) {
+      if (dealType === 'percentage' && val > 100) {
         Alert.alert('Validation Error', 'Percentage discount cannot exceed 100%.');
         return;
       }
+      if (!validateNumericLimits()) return;
     } else if (modalStep === 4) {
       if (timingType === 'ONE_TIME') {
         const sDate = new Date(startTime);
@@ -338,6 +415,7 @@ export const FlashDealManagementScreen = () => {
           return;
         }
       }
+      if (!validateNumericLimits()) return;
     }
     setModalStep((prev) => Math.min(5, prev + 1));
   };
@@ -348,8 +426,8 @@ export const FlashDealManagementScreen = () => {
       return;
     }
 
-    const val = parseFloat(discountValue) || 0;
-    if (val <= 0) {
+    const val = parseFloat(discountValue);
+    if (!Number.isFinite(val) || val <= 0) {
       Alert.alert('Validation Error', 'Discount value must be greater than zero.');
       return;
     }
@@ -357,6 +435,7 @@ export const FlashDealManagementScreen = () => {
       Alert.alert('Validation Error', 'Percentage discount cannot exceed 100%.');
       return;
     }
+    if (!validateNumericLimits()) return;
 
     const payload: any = {
       title: title.trim(),
@@ -364,8 +443,8 @@ export const FlashDealManagementScreen = () => {
       deal_type: dealType,
       discount_value: val,
       discount_percentage: val,
-      max_discount: maxDiscount ? parseFloat(maxDiscount) : null,
-      min_subtotal: minSubtotal ? parseFloat(minSubtotal) : 0,
+      max_discount: dealType === 'percentage' && maxDiscount.trim() ? parseFloat(maxDiscount) : null,
+      min_subtotal: minSubtotal.trim() ? parseFloat(minSubtotal) : 0,
       restaurant: selectedBrandId,
       branch: selectedBranchId,
       order_mode: orderMode,
@@ -380,10 +459,10 @@ export const FlashDealManagementScreen = () => {
       active_days: timingType === 'RECURRING_DAILY' ? activeDays : [],
       valid_from: timingType === 'RECURRING_DAILY' && validFrom ? validFrom : null,
       valid_until: timingType === 'RECURRING_DAILY' && validUntil ? validUntil : null,
-      max_orders: parseInt(maxOrders, 10) || 0,
+      max_orders: maxOrders.trim() ? parseInt(maxOrders, 10) : 0,
       redemption_reset_frequency: redemptionResetFrequency,
-      priority: parseInt(priority, 10) || 0,
-      is_active: true,
+      priority: priority.trim() ? parseInt(priority, 10) : 0,
+      is_active: editingDeal ? editingDeal.is_active : true,
     };
 
     setIsSubmitting(true);
@@ -403,34 +482,35 @@ export const FlashDealManagementScreen = () => {
     }
   };
 
-  const handleDeleteDeal = (deal: FlashDeal) => {
-    Alert.alert(
-      'Confirm Deletion',
-      `Are you sure you want to delete flash deal '${deal.title}'?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => dispatch(deleteFlashDealThunk(deal.id)),
-        },
-      ]
-    );
+  const handleConfirmDeleteDeal = async () => {
+    if (!deleteTarget) return;
+    setIsDeleting(true);
+    try {
+      await dispatch(deleteFlashDealThunk(deleteTarget.id)).unwrap();
+      setDeleteTarget(null);
+    } catch (err: any) {
+      Alert.alert(
+        'Delete Failed',
+        typeof err === 'string' ? err : err?.message || 'Failed to delete flash deal.'
+      );
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['left', 'right']}>
       <StatusBar barStyle="light-content" backgroundColor={COLORS.superAdmin.bg} />
 
       {/* Header */}
       <View style={styles.header}>
         <View style={styles.headerTitleContainer}>
           <Text style={styles.title}>Flash Deals Engine</Text>
-          <Text style={styles.subtitle} numberOfLines={1}>
+          <Text style={styles.subtitle} numberOfLines={2}>
             Multi-Tenant Specials, Item Scoping & Midnight Deals
           </Text>
         </View>
-        <TouchableOpacity style={styles.addButton} onPress={openAddModal}>
+        <TouchableOpacity style={[styles.addButton, { flexShrink: 0 }]} onPress={openAddModal}>
           <Text style={styles.addButtonText}>+ Create</Text>
         </TouchableOpacity>
       </View>
@@ -454,6 +534,7 @@ export const FlashDealManagementScreen = () => {
           data={flashDeals}
           keyExtractor={(item) => String(item.id)}
           contentContainerStyle={styles.listContent}
+          keyboardShouldPersistTaps="handled"
           refreshControl={
             <RefreshControl
               refreshing={isRefreshing}
@@ -488,7 +569,7 @@ export const FlashDealManagementScreen = () => {
                     <Text style={styles.dealTitle} numberOfLines={2}>
                       {item.title}
                     </Text>
-                    <Text style={styles.dealDesc} numberOfLines={1}>
+                    <Text style={styles.dealDesc} numberOfLines={2}>
                       {item.description || 'Exclusive limited-time customer deal'}
                     </Text>
                   </View>
@@ -519,13 +600,13 @@ export const FlashDealManagementScreen = () => {
 
                   <View style={styles.scopePill}>
                     <Text style={styles.scopePillText}>
-                      🏪 {item.restaurant_name || 'All Brands'}
+                      🏪 {item.restaurant_name ? formatBrandName(item.restaurant_name, item.restaurant_slug) : 'All Brands'}
                       {item.branch_name ? ` · 📍 ${item.branch_name}` : ''}
                     </Text>
                   </View>
 
                   <View style={[styles.scopePill, { backgroundColor: 'rgba(59, 130, 246, 0.15)' }]}>
-                    <Text style={[styles.scopePillText, { color: '#60a5fa' }]}>
+                    <Text style={[styles.scopePillText, { color: '#93C5FD' }]}>
                       {item.item_scope_type === 'SPECIFIC_ITEMS'
                         ? '🍔 Selected Items'
                         : item.item_scope_type === 'CATEGORY'
@@ -536,8 +617,12 @@ export const FlashDealManagementScreen = () => {
 
                   {item.order_mode && item.order_mode !== 'ALL' && (
                     <View style={[styles.scopePill, { backgroundColor: 'rgba(168, 85, 247, 0.15)' }]}>
-                      <Text style={[styles.scopePillText, { color: '#c084fc' }]}>
-                        {item.order_mode === 'DINE_IN' ? '🍽️ Dine-In Only' : '🛵 Delivery Only'}
+                      <Text style={[styles.scopePillText, { color: '#D8B4FE' }]}>
+                        {item.order_mode === 'DINE_IN'
+                          ? '🍽️ Dine-In Only'
+                          : item.order_mode === 'PICKUP' || (item.order_mode as string) === 'TAKEAWAY'
+                          ? '🛍️ Pickup / Takeaway Only'
+                          : '🛵 Delivery Only'}
                       </Text>
                     </View>
                   )}
@@ -570,7 +655,7 @@ export const FlashDealManagementScreen = () => {
                   <TouchableOpacity style={styles.editButton} onPress={() => openEditModal(item)}>
                     <Text style={styles.editButtonText}>✏️ Edit Scopes & Times</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={styles.deleteButton} onPress={() => handleDeleteDeal(item)}>
+                  <TouchableOpacity style={styles.deleteButton} onPress={() => setDeleteTarget(item)}>
                     <Text style={styles.deleteButtonText}>🗑️ Delete</Text>
                   </TouchableOpacity>
                 </View>
@@ -582,7 +667,10 @@ export const FlashDealManagementScreen = () => {
 
       {/* 5-Step Wizard Modal */}
       <Modal visible={modalVisible} animationType="slide" transparent onRequestClose={() => setModalVisible(false)}>
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
           <TouchableOpacity
             style={StyleSheet.absoluteFill}
             activeOpacity={1}
@@ -591,7 +679,7 @@ export const FlashDealManagementScreen = () => {
           <View style={styles.modalContent}>
             {/* Modal Header */}
             <View style={styles.modalHeader}>
-              <View>
+              <View style={{ flex: 1, marginRight: SPACING.sm }}>
                 <Text style={styles.modalTitle}>
                   {editingDeal ? 'Edit Flash Deal' : 'Create Flash Deal'}
                 </Text>
@@ -652,7 +740,7 @@ export const FlashDealManagementScreen = () => {
                     value={title}
                     onChangeText={setTitle}
                     placeholder="e.g. Midnight Burger Special, BBQ Hour"
-                    placeholderTextColor="#64748B"
+                    placeholderTextColor={COLORS.superAdmin.muted}
                   />
 
                   <Text style={styles.label}>Marketing Description</Text>
@@ -661,18 +749,28 @@ export const FlashDealManagementScreen = () => {
                     value={description}
                     onChangeText={setDescription}
                     placeholder="e.g. 30% off all smash burgers between 12am - 6am"
-                    placeholderTextColor="#64748B"
+                    placeholderTextColor={COLORS.superAdmin.muted}
                     multiline
                   />
 
                   <Text style={[styles.sectionTitle, { marginTop: 16 }]}>Target Restaurant Brand</Text>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}>
+                  {restaurantsError ? (
+                    <View style={styles.brandErrorRow}>
+                      <Text style={styles.brandErrorText}>{restaurantsError}</Text>
+                      <TouchableOpacity style={styles.retryChip} onPress={loadRestaurants}>
+                        <Text style={styles.retryChipText}>Retry Brands</Text>
+                      </TouchableOpacity>
+                    </View>
+                  ) : null}
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    keyboardShouldPersistTaps="handled"
+                    style={styles.chipRow}
+                  >
                     <TouchableOpacity
                       style={[styles.chip, selectedBrandId === null && styles.chipActive]}
-                      onPress={() => {
-                        setSelectedBrandId(null);
-                        setSelectedBranchId(null);
-                      }}
+                      onPress={() => handleSelectBrand(null)}
                     >
                       <Text style={[styles.chipText, selectedBrandId === null && styles.chipTextActive]}>
                         🌐 All Brands (Global)
@@ -682,13 +780,10 @@ export const FlashDealManagementScreen = () => {
                       <TouchableOpacity
                         key={r.id}
                         style={[styles.chip, selectedBrandId === r.id && styles.chipActive]}
-                        onPress={() => {
-                          setSelectedBrandId(r.id);
-                          setSelectedBranchId(null);
-                        }}
+                        onPress={() => handleSelectBrand(r.id)}
                       >
                         <Text style={[styles.chipText, selectedBrandId === r.id && styles.chipTextActive]}>
-                          🏪 {r.name}
+                          🏪 {formatBrandName(r.name, r.slug)}
                         </Text>
                       </TouchableOpacity>
                     ))}
@@ -698,7 +793,12 @@ export const FlashDealManagementScreen = () => {
                   {selectedBrandId && branchesForSelectedBrand.length > 0 && (
                     <>
                       <Text style={styles.label}>Target Branch</Text>
-                      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}>
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        keyboardShouldPersistTaps="handled"
+                        style={styles.chipRow}
+                      >
                         <TouchableOpacity
                           style={[styles.chip, selectedBranchId === null && styles.chipActive]}
                           onPress={() => setSelectedBranchId(null)}
@@ -725,8 +825,9 @@ export const FlashDealManagementScreen = () => {
                   <Text style={styles.label}>Order Fulfillment Mode</Text>
                   <View style={styles.segmentedRow}>
                     {[
-                      { key: 'ALL', label: 'All Orders' },
+                      { key: 'ALL', label: 'All' },
                       { key: 'DELIVERY', label: '🛵 Delivery' },
+                      { key: 'PICKUP', label: '🛍️ Pickup' },
                       { key: 'DINE_IN', label: '🍽️ Dine-In' },
                     ].map((mode) => (
                       <TouchableOpacity
@@ -734,7 +835,10 @@ export const FlashDealManagementScreen = () => {
                         style={[styles.segmentBtn, orderMode === mode.key && styles.segmentBtnActive]}
                         onPress={() => setOrderMode(mode.key as any)}
                       >
-                        <Text style={[styles.segmentText, orderMode === mode.key && styles.segmentTextActive]}>
+                        <Text
+                          style={[styles.segmentText, orderMode === mode.key && styles.segmentTextActive]}
+                          numberOfLines={1}
+                        >
                           {mode.label}
                         </Text>
                       </TouchableOpacity>
@@ -817,7 +921,7 @@ export const FlashDealManagementScreen = () => {
                         value={searchItemQuery}
                         onChangeText={setSearchItemQuery}
                         placeholder="🔍 Search dishes by name..."
-                        placeholderTextColor="#64748B"
+                        placeholderTextColor={COLORS.superAdmin.muted}
                       />
                       <Text style={styles.selectedCountBadge}>
                         Selected: {selectedMenuItemIds.length} dishes
@@ -833,7 +937,12 @@ export const FlashDealManagementScreen = () => {
                         </Text>
                       ) : (
                         <View style={styles.itemsListContainer}>
-                          <ScrollView nestedScrollEnabled style={{ maxHeight: 220 }} showsVerticalScrollIndicator={true}>
+                          <ScrollView
+                            nestedScrollEnabled
+                            keyboardShouldPersistTaps="handled"
+                            style={{ maxHeight: 220 }}
+                            showsVerticalScrollIndicator={true}
+                          >
                             {filteredMenuItems.map((dish) => {
                               const isSelected = selectedMenuItemIds.includes(dish.id);
                               return (
@@ -893,7 +1002,7 @@ export const FlashDealManagementScreen = () => {
                         onChangeText={setDiscountValue}
                         keyboardType="numeric"
                         placeholder="25"
-                        placeholderTextColor="#64748B"
+                        placeholderTextColor={COLORS.superAdmin.muted}
                       />
                     </View>
                     {dealType === 'percentage' && (
@@ -905,7 +1014,7 @@ export const FlashDealManagementScreen = () => {
                           onChangeText={setMaxDiscount}
                           keyboardType="numeric"
                           placeholder="e.g. 500"
-                          placeholderTextColor="#64748B"
+                          placeholderTextColor={COLORS.superAdmin.muted}
                         />
                       </View>
                     )}
@@ -920,7 +1029,7 @@ export const FlashDealManagementScreen = () => {
                         onChangeText={setMinSubtotal}
                         keyboardType="numeric"
                         placeholder="0"
-                        placeholderTextColor="#64748B"
+                        placeholderTextColor={COLORS.superAdmin.muted}
                       />
                     </View>
                     <View style={{ flex: 1 }}>
@@ -928,10 +1037,10 @@ export const FlashDealManagementScreen = () => {
                       <TextInput
                         style={styles.input}
                         value={maxOrders}
-                        onChangeText={setMaxOrders}
-                        keyboardType="numeric"
+                        onChangeText={(v) => setMaxOrders(v.replace(/[^0-9]/g, ''))}
+                        keyboardType="number-pad"
                         placeholder="0 (Unlimited)"
-                        placeholderTextColor="#64748B"
+                        placeholderTextColor={COLORS.superAdmin.muted}
                       />
                     </View>
                   </View>
@@ -992,7 +1101,13 @@ export const FlashDealManagementScreen = () => {
                       <Text style={styles.label}>Start Date & Time</Text>
                       <View style={styles.dateSelectorRow}>
                         <Text style={styles.dateText}>{formatHumanDateTime(startTime)}</Text>
-                        <TouchableOpacity style={styles.changeDateBtn} onPress={() => setPickerTarget('start')}>
+                        <TouchableOpacity
+                          style={styles.changeDateBtn}
+                          onPress={() => {
+                            setModalVisible(false);
+                            setPickerTarget('start');
+                          }}
+                        >
                           <Text style={styles.changeDateText}>Change</Text>
                         </TouchableOpacity>
                       </View>
@@ -1000,7 +1115,13 @@ export const FlashDealManagementScreen = () => {
                       <Text style={styles.label}>Expiry End Date & Time</Text>
                       <View style={styles.dateSelectorRow}>
                         <Text style={styles.dateText}>{formatHumanDateTime(endTime)}</Text>
-                        <TouchableOpacity style={styles.changeDateBtn} onPress={() => setPickerTarget('end')}>
+                        <TouchableOpacity
+                          style={styles.changeDateBtn}
+                          onPress={() => {
+                            setModalVisible(false);
+                            setPickerTarget('end');
+                          }}
+                        >
                           <Text style={styles.changeDateText}>Change</Text>
                         </TouchableOpacity>
                       </View>
@@ -1010,7 +1131,12 @@ export const FlashDealManagementScreen = () => {
                       <Text style={styles.label}>Daily Active Hours</Text>
                       <View style={{ marginBottom: SPACING.md }}>
                         <Text style={styles.subLabel}>Starts at:</Text>
-                        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.timeScroll}>
+                        <ScrollView
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          keyboardShouldPersistTaps="handled"
+                          style={styles.timeScroll}
+                        >
                           {TIME_OPTIONS.map((t) => (
                             <TouchableOpacity
                               key={`start_${t}`}
@@ -1026,7 +1152,12 @@ export const FlashDealManagementScreen = () => {
                       </View>
                       <View style={{ marginBottom: SPACING.md }}>
                         <Text style={styles.subLabel}>Ends at:</Text>
-                        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.timeScroll}>
+                        <ScrollView
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          keyboardShouldPersistTaps="handled"
+                          style={styles.timeScroll}
+                        >
                           {TIME_OPTIONS.map((t) => (
                             <TouchableOpacity
                               key={`end_${t}`}
@@ -1086,10 +1217,10 @@ export const FlashDealManagementScreen = () => {
                   <TextInput
                     style={styles.input}
                     value={priority}
-                    onChangeText={setPriority}
-                    keyboardType="numeric"
+                    onChangeText={(v) => setPriority(v.replace(/[^0-9]/g, ''))}
+                    keyboardType="number-pad"
                     placeholder="0"
-                    placeholderTextColor="#64748B"
+                    placeholderTextColor={COLORS.superAdmin.muted}
                   />
                 </View>
               )}
@@ -1102,7 +1233,11 @@ export const FlashDealManagementScreen = () => {
                   <View style={styles.previewCard}>
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                       <Text style={styles.previewBadge}>
-                        ⚡ {discountValue}% OFF {maxDiscount ? `(Max Rs. ${maxDiscount})` : ''}
+                        {dealType === 'bogo'
+                          ? '⚡ Buy 1 Get 1 Free'
+                          : dealType === 'flat'
+                          ? `⚡ Flat Rs. ${discountValue || 0} OFF`
+                          : `⚡ ${discountValue || 0}% OFF${maxDiscount ? ` (Max Rs. ${maxDiscount})` : ''}`}
                       </Text>
                       <Text style={styles.previewTimer}>
                         {timingType === 'RECURRING_DAILY' ? '🌙 MIDNIGHT SPECIAL' : '⏳ ENDS IN 2h 45m'}
@@ -1116,13 +1251,19 @@ export const FlashDealManagementScreen = () => {
 
                     <View style={styles.previewSummaryBox}>
                       <Text style={styles.previewSummaryText}>
-                        🏪 Brand: {selectedBrandObj ? selectedBrandObj.name : 'All Brands (Global)'}
+                        🏪 Brand: {selectedBrandObj ? formatBrandName(selectedBrandObj.name, selectedBrandObj.slug) : 'All Brands (Global)'}
                       </Text>
                       <Text style={styles.previewSummaryText}>
                         🍽️ Scope: {itemScopeType === 'SPECIFIC_ITEMS' ? `${selectedMenuItemIds.length} Dishes` : itemScopeType === 'CATEGORY' ? `${selectedCategoryIds.length} Categories` : 'Entire Menu'}
                       </Text>
                       <Text style={styles.previewSummaryText}>
-                        🛵 Mode: {orderMode === 'DINE_IN' ? 'Dine-In Only' : orderMode === 'DELIVERY' ? 'Delivery Only' : 'All Orders'}
+                        {orderMode === 'DINE_IN'
+                          ? '🍽️ Mode: Dine-In Only'
+                          : orderMode === 'PICKUP'
+                          ? '🛍️ Mode: Pickup / Takeaway Only'
+                          : orderMode === 'DELIVERY'
+                          ? '🛵 Mode: Delivery Only'
+                          : '🌐 Mode: All Orders'}
                       </Text>
                       <Text style={styles.previewSummaryText}>
                         ⏰ Timing: {timingType === 'RECURRING_DAILY' ? `${formatTimeLabel(dailyStartTime)} – ${formatTimeLabel(dailyEndTime)} (${activeDays.join(', ')})` : `${formatHumanDateTime(startTime)} → ${formatHumanDateTime(endTime)}`}
@@ -1160,20 +1301,45 @@ export const FlashDealManagementScreen = () => {
               )}
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
-      {/* Date Time Picker Modal */}
+      {/* Date Time Picker Modal (unstacked sibling for iOS/Android safety) */}
       <DateTimePickerModal
         visible={pickerTarget !== null}
         initialDate={pickerTarget === 'start' ? startTime : endTime}
         title={pickerTarget === 'start' ? 'Select Start Time' : 'Select Expiry End Time'}
+        themeMode="super"
         onSelect={(isoDate: string) => {
           if (pickerTarget === 'start') setStartTime(isoDate);
           else if (pickerTarget === 'end') setEndTime(isoDate);
           setPickerTarget(null);
+          setModalVisible(true);
         }}
-        onClose={() => setPickerTarget(null)}
+        onClose={() => {
+          setPickerTarget(null);
+          setModalVisible(true);
+        }}
+      />
+
+      {/* Delete Confirmation Modal */}
+      <ConfirmModal
+        visible={deleteTarget !== null}
+        title="Delete Flash Deal?"
+        message={
+          deleteTarget
+            ? `Are you sure you want to permanently delete flash deal '${deleteTarget.title}'?`
+            : ''
+        }
+        icon="🗑️"
+        confirmLabel="Delete Deal"
+        cancelLabel="Cancel"
+        isDestructive
+        isLoading={isDeleting}
+        onConfirm={handleConfirmDeleteDeal}
+        onCancel={() => {
+          if (!isDeleting) setDeleteTarget(null);
+        }}
       />
     </SafeAreaView>
   );
@@ -1221,6 +1387,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     padding: SPACING.md,
+    paddingBottom: 100,
     gap: SPACING.md,
   },
   card: {
@@ -1273,7 +1440,7 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   discountText: {
-    color: '#EF4444',
+    color: '#FCA5A5',
     fontWeight: '800',
     fontSize: 11,
   },
@@ -1359,7 +1526,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(239, 68, 68, 0.15)',
   },
   deleteButtonText: {
-    color: '#ef4444',
+    color: '#FCA5A5',
     fontSize: 11,
     fontWeight: '600',
   },
@@ -1418,28 +1585,28 @@ const styles = StyleSheet.create({
     backgroundColor: '#0F172A',
   },
   stepTabActive: {
-    backgroundColor: 'rgba(239, 68, 68, 0.2)',
-    borderColor: '#EF4444',
+    backgroundColor: '#DC2626',
+    borderColor: '#F87171',
     borderWidth: 1,
   },
   stepTabPassed: {
-    backgroundColor: 'rgba(34, 197, 94, 0.1)',
+    backgroundColor: 'rgba(34, 197, 94, 0.15)',
   },
   stepTabIcon: {
     fontSize: 12,
   },
   stepTabLabel: {
     fontSize: 10,
-    color: '#94A3B8',
+    color: '#CBD5E1',
     fontWeight: '600',
     marginTop: 1,
   },
   stepTabLabelActive: {
-    color: '#EF4444',
+    color: '#FFFFFF',
     fontWeight: '800',
   },
   stepTabLabelPassed: {
-    color: '#22c55e',
+    color: '#4ADE80',
   },
   formScroll: {
     maxHeight: 400,
@@ -1484,26 +1651,52 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     marginBottom: 6,
   },
+  brandErrorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+    gap: 8,
+  },
+  brandErrorText: {
+    color: '#FCA5A5',
+    fontSize: 11,
+    flex: 1,
+  },
+  retryChip: {
+    backgroundColor: 'rgba(59, 130, 246, 0.2)',
+    borderColor: '#60A5FA',
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  retryChipText: {
+    color: '#93C5FD',
+    fontSize: 11,
+    fontWeight: '700',
+  },
   chip: {
-    backgroundColor: '#0F172A',
-    borderColor: '#334155',
+    backgroundColor: COLORS.superAdmin.cardElevated,
+    borderColor: '#475569',
     borderWidth: 1,
     paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingVertical: 7,
     borderRadius: 18,
     marginRight: 6,
   },
   chipActive: {
-    backgroundColor: '#EF4444',
-    borderColor: '#EF4444',
+    backgroundColor: '#DC2626',
+    borderColor: '#F87171',
   },
   chipText: {
-    color: '#94A3B8',
-    fontSize: 11,
+    color: '#E2E8F0',
+    fontSize: 12,
     fontWeight: '600',
   },
   chipTextActive: {
-    color: '#FFF',
+    color: '#FFFFFF',
+    fontWeight: '700',
   },
   segmentedRow: {
     flexDirection: 'row',
@@ -1514,8 +1707,10 @@ const styles = StyleSheet.create({
   },
   segmentBtn: {
     flex: 1,
-    paddingVertical: 7,
+    paddingVertical: 8,
+    paddingHorizontal: 2,
     alignItems: 'center',
+    justifyContent: 'center',
     borderRadius: 6,
   },
   segmentBtnActive: {
@@ -1523,7 +1718,7 @@ const styles = StyleSheet.create({
   },
   segmentText: {
     color: '#94A3B8',
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '600',
   },
   segmentTextActive: {
@@ -1555,23 +1750,24 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   multiChip: {
-    backgroundColor: '#1E293B',
-    borderColor: '#334155',
+    backgroundColor: COLORS.superAdmin.cardElevated,
+    borderColor: '#475569',
     borderWidth: 1,
     paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingVertical: 6,
     borderRadius: 16,
   },
   multiChipActive: {
-    backgroundColor: 'rgba(239, 68, 68, 0.2)',
-    borderColor: '#EF4444',
+    backgroundColor: '#DC2626',
+    borderColor: '#F87171',
   },
   multiChipText: {
-    color: '#94A3B8',
-    fontSize: 11,
+    color: '#E2E8F0',
+    fontSize: 12,
+    fontWeight: '600',
   },
   multiChipTextActive: {
-    color: '#EF4444',
+    color: '#FFFFFF',
     fontWeight: '700',
   },
   searchInput: {
@@ -1634,11 +1830,11 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   itemCat: {
-    color: '#64748B',
-    fontSize: 10,
+    color: COLORS.superAdmin.muted,
+    fontSize: 11,
   },
   hintText: {
-    color: '#64748B',
+    color: COLORS.superAdmin.muted,
     fontSize: 11,
     fontStyle: 'italic',
     paddingVertical: 6,

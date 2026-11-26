@@ -6,9 +6,11 @@ import {
   deleteRider,
   BranchRider,
 } from '../services/api';
+import { logoutStaffThunk, setSessionExpired } from './authSlice';
 
 export interface RiderState {
   riders: BranchRider[];
+  hasLoaded: boolean;
   isLoading: boolean;
   isRefreshing: boolean;
   error: string | null;
@@ -18,6 +20,7 @@ export interface RiderState {
 
 const initialState: RiderState = {
   riders: [],
+  hasLoaded: false,
   isLoading: false,
   isRefreshing: false,
   error: null,
@@ -34,13 +37,16 @@ export const fetchRidersThunk = createAsyncThunk(
           restaurant_id?: number;
           status?: string;
           is_active?: boolean;
+          allow_global?: boolean;
           isRefresh?: boolean;
+          isSilent?: boolean;
         }
       | undefined,
     { rejectWithValue }
   ) => {
     try {
-      const riders = await fetchRiders(params);
+      const { isRefresh: _isRefresh, isSilent: _isSilent, ...apiParams } = params || {};
+      const riders = await fetchRiders(Object.keys(apiParams).length > 0 ? apiParams : undefined);
       return riders;
     } catch (err: any) {
       const msg = err?.response?.data?.detail || err?.message || 'Failed to fetch riders';
@@ -128,9 +134,11 @@ const riderSlice = createSlice({
   extraReducers: (builder) => {
     // Fetch Riders
     builder.addCase(fetchRidersThunk.pending, (state, action) => {
-      if (action.meta.arg?.isRefresh) {
+      if (action.meta.arg?.isSilent) {
+        // Silent background polling never flips loading/refreshing spinners
+      } else if (action.meta.arg?.isRefresh) {
         state.isRefreshing = true;
-      } else if (state.riders.length === 0) {
+      } else if (!state.hasLoaded && state.riders.length === 0) {
         state.isLoading = true;
       }
       state.error = null;
@@ -138,12 +146,14 @@ const riderSlice = createSlice({
     builder.addCase(fetchRidersThunk.fulfilled, (state, action: PayloadAction<BranchRider[]>) => {
       state.isLoading = false;
       state.isRefreshing = false;
+      state.hasLoaded = true;
       state.riders = action.payload;
       state.error = null;
     });
     builder.addCase(fetchRidersThunk.rejected, (state, action) => {
       state.isLoading = false;
       state.isRefreshing = false;
+      state.hasLoaded = true;
       state.error = (action.payload as string) || 'Failed to load riders';
     });
 
@@ -164,6 +174,11 @@ const riderSlice = createSlice({
     builder.addCase(deleteRiderThunk.fulfilled, (state, action: PayloadAction<number>) => {
       state.riders = state.riders.filter((r) => r.id !== action.payload);
     });
+
+    // Cross-slice auth purge
+    builder.addCase(logoutStaffThunk.fulfilled, () => initialState);
+    builder.addCase(logoutStaffThunk.rejected, () => initialState);
+    builder.addCase(setSessionExpired, () => initialState);
   },
 });
 

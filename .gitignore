@@ -32,8 +32,10 @@ backend/staticfiles/
 # Chrome Temporary Profiles
 chrome_temp_profile/
 
-# Built Android APK Binaries
+# Built Android APK & AAB Binaries
 *.apk
+*.aab
+releases/
 app/android/app/build/
 admin-app/android/app/build/
 

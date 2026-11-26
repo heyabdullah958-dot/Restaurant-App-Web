@@ -3,7 +3,6 @@ import {
   View,
   Text,
   StyleSheet,
-  SafeAreaView,
   StatusBar,
   FlatList,
   TouchableOpacity,
@@ -12,28 +11,60 @@ import {
   Modal,
   RefreshControl,
   Alert,
+  KeyboardAvoidingView,
+  ScrollView,
+  Platform,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { COLORS, SPACING, RADIUS, SHADOWS } from '../../theme';
 import { useAppDispatch, useAppSelector } from '../../store';
 import {
   fetchCustomersThunk,
+  fetchCustomerDetailThunk,
   adjustLoyaltyThunk,
   setCustomerSearchQuery,
+  clearSelectedCustomerDetail,
 } from '../../store/customerSlice';
 import { CustomerProfile } from '../../services/api';
-import { Card, LoadingState, ErrorState, EmptyState } from '../../components/ui';
+import {
+  Card,
+  StatusBadge,
+  LoadingState,
+  ErrorState,
+  EmptyState,
+  formatHumanDateTime,
+} from '../../components/ui';
+
+const formatBrandName = (name?: string | null, slug?: string | null): string => {
+  if (slug === 'dineatblue' || /dine\s*at\s*blue/i.test(name || '')) return 'Blue';
+  return name || 'Brand';
+};
 
 export const CustomerManagementScreen = () => {
   const dispatch = useAppDispatch();
-  const { customers, isLoading, isRefreshing, isSubmitting, searchQuery, error } = useAppSelector(
-    (state) => state.customer
-  );
+  const {
+    customers,
+    selectedCustomerDetail,
+    isLoading,
+    isRefreshing,
+    isSubmitting,
+    isDetailLoading,
+    error,
+    detailError,
+    searchQuery,
+  } = useAppSelector((state) => state.customer);
 
   // Loyalty Adjustment Modal State
   const [modalVisible, setModalVisible] = useState(false);
   const [targetCustomer, setTargetCustomer] = useState<CustomerProfile | null>(null);
   const [pointsInput, setPointsInput] = useState('');
   const [reasonInput, setReasonInput] = useState('');
+  const [loyaltyError, setLoyaltyError] = useState<string | null>(null);
+
+  // Customer CRM Detail Modal State
+  const [detailModalVisible, setDetailModalVisible] = useState(false);
+  const [detailCustomerPreview, setDetailCustomerPreview] = useState<CustomerProfile | null>(null);
+  const [returnToDetailOnClose, setReturnToDetailOnClose] = useState(false);
 
   useEffect(() => {
     dispatch(fetchCustomersThunk());
@@ -47,42 +78,121 @@ export const CustomerManagementScreen = () => {
     dispatch(fetchCustomersThunk({ search: searchQuery }));
   };
 
-  const openLoyaltyModal = (customer: CustomerProfile) => {
+  const openDetailModal = (customer: CustomerProfile) => {
+    setDetailCustomerPreview(customer);
+    setDetailModalVisible(true);
+    dispatch(fetchCustomerDetailThunk(customer.id));
+  };
+
+  const closeDetailModal = () => {
+    setDetailModalVisible(false);
+    setDetailCustomerPreview(null);
+    dispatch(clearSelectedCustomerDetail());
+  };
+
+  const openLoyaltyModal = (customer: CustomerProfile, fromDetail = false) => {
+    if (fromDetail) {
+      setDetailModalVisible(false);
+      setReturnToDetailOnClose(true);
+    } else {
+      setReturnToDetailOnClose(false);
+    }
     setTargetCustomer(customer);
-    setPointsInput(String(customer.loyalty_points || 0));
+    setPointsInput(String(Math.max(0, Math.floor(Number(customer.loyalty_points || 0)))));
     setReasonInput('');
+    setLoyaltyError(null);
     setModalVisible(true);
+  };
+
+  const closeLoyaltyModal = () => {
+    setModalVisible(false);
+    setTargetCustomer(null);
+    setLoyaltyError(null);
+    if (returnToDetailOnClose && detailCustomerPreview) {
+      setReturnToDetailOnClose(false);
+      setDetailModalVisible(true);
+    }
+  };
+
+  const handlePointsChange = (val: string) => {
+    if (/[^0-9]/.test(val)) {
+      setLoyaltyError('Only whole non-negative digits (0-9) are allowed.');
+    } else {
+      setLoyaltyError(null);
+    }
+    const sanitized = val.replace(/[^0-9]/g, '');
+    setPointsInput(sanitized);
+  };
+
+  const currentNumericPoints = /^\d+$/.test(pointsInput) ? parseInt(pointsInput, 10) : 0;
+
+  const stepPoints = (delta: number) => {
+    const cur = /^\d+$/.test(pointsInput) ? parseInt(pointsInput, 10) : 0;
+    const next = Math.max(0, cur + delta);
+    setPointsInput(String(next));
+    setLoyaltyError(null);
   };
 
   const handleSavePoints = async () => {
     if (!targetCustomer) return;
-    const newPoints = parseInt(pointsInput, 10);
-    if (isNaN(newPoints) || newPoints < 0) {
-      Alert.alert('Validation Error', 'Loyalty points must be a valid non-negative integer.');
+    const trimmedPoints = pointsInput.trim();
+    if (!/^\d+$/.test(trimmedPoints)) {
+      const msg = 'Loyalty points must be a valid non-negative whole integer (0 or greater).';
+      setLoyaltyError(msg);
+      Alert.alert('Validation Error', msg);
       return;
     }
-    if (!reasonInput.trim()) {
-      Alert.alert('Validation Error', 'Please enter a mandatory audit reason note.');
+
+    const newPoints = Number(trimmedPoints);
+    if (!Number.isSafeInteger(newPoints) || newPoints < 0) {
+      const msg = 'Loyalty points must be a safe non-negative integer.';
+      setLoyaltyError(msg);
+      Alert.alert('Validation Error', msg);
       return;
     }
+
+    const trimmedReason = reasonInput.trim();
+    if (!trimmedReason) {
+      const msg = 'Please enter a mandatory audit reason note.';
+      setLoyaltyError(msg);
+      Alert.alert('Validation Error', msg);
+      return;
+    }
+
+    setLoyaltyError(null);
+    const savedCustomerId = targetCustomer.id;
+    const savedCustomerName = targetCustomer.name || targetCustomer.username;
+    const shouldReopenDetail = returnToDetailOnClose;
 
     try {
       await dispatch(
         adjustLoyaltyThunk({
-          customerId: targetCustomer.id,
+          customerId: savedCustomerId,
           points: newPoints,
-          reason: reasonInput.trim(),
+          reason: trimmedReason,
         })
       ).unwrap();
 
-      Alert.alert(
-        'Points Adjusted',
-        `Updated ${targetCustomer.name || targetCustomer.username}'s balance to ${newPoints} points!`
-      );
       setModalVisible(false);
       setTargetCustomer(null);
+      setReturnToDetailOnClose(false);
+
+      if (shouldReopenDetail && detailCustomerPreview) {
+        setDetailCustomerPreview((prev) =>
+          prev && prev.id === savedCustomerId ? { ...prev, loyalty_points: newPoints } : prev
+        );
+        setDetailModalVisible(true);
+        dispatch(fetchCustomerDetailThunk(savedCustomerId));
+      }
+
+      Alert.alert(
+        'Points Adjusted',
+        `Updated ${savedCustomerName}'s balance to ${newPoints} points!`
+      );
     } catch (err: any) {
-      Alert.alert('Adjustment Failed', typeof err === 'string' ? err : err?.message || 'Failed to adjust points');
+      const msg = typeof err === 'string' ? err : err?.message || 'Failed to adjust points';
+      setLoyaltyError(msg);
+      Alert.alert('Adjustment Failed', msg);
     }
   };
 
@@ -96,15 +206,26 @@ export const CustomerManagementScreen = () => {
     );
   });
 
+  const activeDetailName =
+    detailCustomerPreview?.name ||
+    selectedCustomerDetail?.name ||
+    selectedCustomerDetail?.username ||
+    detailCustomerPreview?.username ||
+    'Customer';
+
+  const activeDetailData = selectedCustomerDetail || detailCustomerPreview;
+
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['left', 'right']}>
       <StatusBar barStyle="light-content" backgroundColor={COLORS.superAdmin.bg} />
 
       {/* Header */}
       <View style={styles.header}>
         <View style={{ flex: 1, marginRight: SPACING.sm }}>
           <Text style={styles.title}>Customer CRM</Text>
-          <Text style={styles.subtitle} numberOfLines={1}>Profiles, Spend Metrics & Loyalty Balance Control</Text>
+          <Text style={styles.subtitle} numberOfLines={2}>
+            Profiles, Spend Metrics & Loyalty Balance Control
+          </Text>
         </View>
         <View style={[styles.countBadge, { flexShrink: 0 }]}>
           <Text style={styles.countBadgeText}>{customers.length} Profiles</Text>
@@ -142,6 +263,7 @@ export const CustomerManagementScreen = () => {
           data={filteredCustomers}
           keyExtractor={(item) => String(item.id)}
           contentContainerStyle={styles.listContent}
+          keyboardShouldPersistTaps="handled"
           refreshControl={
             <RefreshControl
               refreshing={isRefreshing}
@@ -162,13 +284,17 @@ export const CustomerManagementScreen = () => {
             />
           }
           renderItem={({ item }) => (
-            <Card style={styles.card} themeMode="super">
+            <Card
+              style={styles.card}
+              themeMode="super"
+              onPress={() => openDetailModal(item)}
+            >
               <View style={styles.cardHeader}>
                 <View style={styles.avatarBadge}>
                   <Text style={styles.avatarIcon}>{item.is_guest ? '👤' : '👥'}</Text>
                 </View>
                 <View style={styles.infoBox}>
-                  <Text style={styles.customerName}>
+                  <Text style={styles.customerName} numberOfLines={2}>
                     {item.name || item.username} {item.is_guest ? '(Guest)' : ''}
                   </Text>
                   <Text style={styles.customerPhone}>📞 {item.phone || 'No phone recorded'}</Text>
@@ -193,9 +319,13 @@ export const CustomerManagementScreen = () => {
                 </View>
               </View>
 
+              <View style={styles.cardFooterRow}>
+                <Text style={styles.tapHintText}>Tap card for Order History & Audit Log →</Text>
+              </View>
+
               <TouchableOpacity
                 style={styles.adjustButton}
-                onPress={() => openLoyaltyModal(item)}
+                onPress={() => openLoyaltyModal(item, false)}
                 activeOpacity={0.8}
               >
                 <Text style={styles.adjustButtonText}>💎 Adjust Loyalty Points</Text>
@@ -205,66 +335,325 @@ export const CustomerManagementScreen = () => {
         />
       )}
 
-      {/* Adjust Loyalty Modal */}
-      <Modal visible={modalVisible} animationType="fade" transparent onRequestClose={() => setModalVisible(false)}>
-        <View style={styles.modalOverlay}>
+      {/* Customer CRM Drill-Down Detail Modal */}
+      <Modal
+        visible={detailModalVisible}
+        animationType="slide"
+        transparent
+        onRequestClose={closeDetailModal}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
           <TouchableOpacity
             style={StyleSheet.absoluteFill}
             activeOpacity={1}
-            onPress={() => setModalVisible(false)}
+            onPress={closeDetailModal}
           />
-          <View style={styles.modalContent}>
+          <View style={styles.detailModalContent}>
             <View style={styles.modalHeaderRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.modalTitle}>Adjust Loyalty Balance</Text>
+              <View style={{ flex: 1, marginRight: SPACING.sm }}>
+                <Text style={styles.modalTitle} numberOfLines={2}>
+                  {activeDetailName} {activeDetailData?.is_guest ? '(Guest)' : ''}
+                </Text>
                 <Text style={styles.modalSubtitle}>
-                  Customer: {targetCustomer?.name || targetCustomer?.username} (Current: {targetCustomer?.loyalty_points} pts)
+                  @{activeDetailData?.username || 'customer'} · {activeDetailData?.phone || 'No phone'}
                 </Text>
               </View>
-              <TouchableOpacity onPress={() => setModalVisible(false)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+              <TouchableOpacity
+                onPress={closeDetailModal}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
                 <Text style={styles.modalCloseIcon}>✕</Text>
               </TouchableOpacity>
             </View>
 
-            <Text style={styles.inputLabel}>New Loyalty Points Balance</Text>
-            <TextInput
-              style={styles.modalInput}
-              value={pointsInput}
-              onChangeText={setPointsInput}
-              keyboardType="numeric"
-            />
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{ paddingBottom: SPACING.md }}
+            >
+              {/* Summary Card */}
+              <View style={styles.detailSummaryCard}>
+                <View style={styles.detailSummaryTop}>
+                  <View style={{ flex: 1, marginRight: SPACING.sm }}>
+                    {activeDetailData?.email ? (
+                      <Text style={styles.detailInfoText}>✉️ {activeDetailData.email}</Text>
+                    ) : null}
+                    <Text style={styles.detailInfoText}>
+                      📅 Joined: {formatHumanDateTime(selectedCustomerDetail?.date_joined || detailCustomerPreview?.created_at)}
+                    </Text>
+                  </View>
+                  <View style={styles.pointsPill}>
+                    <Text style={styles.pointsIcon}>💎</Text>
+                    <Text style={styles.pointsText}>
+                      {activeDetailData?.loyalty_points ?? 0} pts
+                    </Text>
+                  </View>
+                </View>
 
-            <Text style={styles.inputLabel}>Audit Reason Note (Mandatory)</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="e.g. Compensation for late delivery"
-              placeholderTextColor={COLORS.superAdmin.muted}
-              value={reasonInput}
-              onChangeText={setReasonInput}
-            />
+                <View style={styles.detailMetricsRow}>
+                  <View style={styles.detailMetricBox}>
+                    <Text style={styles.statLabel}>Total Orders</Text>
+                    <Text style={styles.statValue}>
+                      {selectedCustomerDetail?.total_orders ?? detailCustomerPreview?.orders_count ?? 0}
+                    </Text>
+                  </View>
+                  <View style={styles.detailMetricBox}>
+                    <Text style={styles.statLabel}>Total Spent</Text>
+                    <Text style={styles.statValue}>
+                      Rs.{' '}
+                      {typeof detailCustomerPreview?.total_spent === 'number'
+                        ? detailCustomerPreview.total_spent.toLocaleString()
+                        : detailCustomerPreview?.total_spent || '0'}
+                    </Text>
+                  </View>
+                </View>
 
-            <View style={styles.modalActions}>
-              <TouchableOpacity
-                style={styles.cancelModalButton}
-                onPress={() => setModalVisible(false)}
-              >
-                <Text style={styles.cancelModalText}>Cancel</Text>
-              </TouchableOpacity>
+                {activeDetailData ? (
+                  <TouchableOpacity
+                    style={[styles.adjustButton, { marginTop: SPACING.sm }]}
+                    onPress={() => openLoyaltyModal(activeDetailData, true)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.adjustButtonText}>💎 Adjust Points</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
 
-              <TouchableOpacity
-                style={styles.submitModalButton}
-                onPress={handleSavePoints}
-                disabled={isSubmitting}
-              >
-                {isSubmitting ? (
-                  <ActivityIndicator color="#FFF" />
-                ) : (
-                  <Text style={styles.submitModalText}>Update Points</Text>
-                )}
-              </TouchableOpacity>
-            </View>
+              {/* Detail Loading / Error */}
+              {isDetailLoading ? (
+                <LoadingState
+                  inline
+                  message="Loading Order History & Loyalty Audit Log..."
+                  themeMode="super"
+                />
+              ) : detailError ? (
+                <ErrorState
+                  title="Could Not Load Customer Details"
+                  message={detailError}
+                  onRetry={() => {
+                    if (detailCustomerPreview) {
+                      dispatch(fetchCustomerDetailThunk(detailCustomerPreview.id));
+                    }
+                  }}
+                  retryLabel="Retry Details"
+                  themeMode="super"
+                />
+              ) : (
+                <>
+                  {/* Order History Section */}
+                  <Text style={styles.sectionHeader}>
+                    📦 Order History ({selectedCustomerDetail?.orders?.length || 0})
+                  </Text>
+                  {!selectedCustomerDetail?.orders || selectedCustomerDetail.orders.length === 0 ? (
+                    <View style={styles.sectionEmptyBox}>
+                      <Text style={styles.sectionEmptyText}>No orders placed by this customer yet.</Text>
+                    </View>
+                  ) : (
+                    selectedCustomerDetail.orders.map((order) => (
+                      <View key={String(order.id)} style={styles.historyItemCard}>
+                        <View style={styles.historyItemTop}>
+                          <Text style={styles.historyOrderId}>
+                            {order.display_order_id || `#${order.id}`}
+                          </Text>
+                          <StatusBadge
+                            status={order.status}
+                            orderType={order.order_type}
+                            label={order.status_label}
+                            size="sm"
+                          />
+                        </View>
+                        <Text style={styles.historyBrandText}>
+                          🏪 {formatBrandName(order.restaurant_name)}
+                          {order.branch_name ? ` · 📍 ${order.branch_name}` : ''}
+                        </Text>
+                        <View style={styles.historyMetaRow}>
+                          <Text style={styles.historyMetaText}>
+                            {String(order.order_type || 'DELIVERY').toUpperCase()} · {order.items_count ?? 0} items
+                          </Text>
+                          <Text style={styles.historyTotalText}>
+                            Rs. {parseFloat(String(order.total || 0)).toLocaleString()}
+                          </Text>
+                        </View>
+                        <Text style={styles.historyDateText}>
+                          🕒 {formatHumanDateTime(order.created_at)}
+                        </Text>
+                      </View>
+                    ))
+                  )}
+
+                  {/* Loyalty Adjustment Audit Log */}
+                  <Text style={[styles.sectionHeader, { marginTop: SPACING.md }]}>
+                    💎 Loyalty Adjustment Audit Log ({selectedCustomerDetail?.loyalty_history?.length || 0})
+                  </Text>
+                  {!selectedCustomerDetail?.loyalty_history ||
+                  selectedCustomerDetail.loyalty_history.length === 0 ? (
+                    <View style={styles.sectionEmptyBox}>
+                      <Text style={styles.sectionEmptyText}>No loyalty point transactions recorded yet.</Text>
+                    </View>
+                  ) : (
+                    selectedCustomerDetail.loyalty_history.map((log) => {
+                      const rawPts = Number(log.points ?? log.points_change ?? 0);
+                      const isPositive = rawPts >= 0 && log.transaction_type !== 'redeemed';
+                      const displayPts =
+                        log.transaction_type === 'redeemed' && rawPts > 0 ? -rawPts : rawPts;
+                      return (
+                        <View key={String(log.id)} style={styles.auditLogItem}>
+                          <View style={styles.auditLogTop}>
+                            <View
+                              style={[
+                                styles.auditDeltaPill,
+                                isPositive ? styles.auditDeltaPositive : styles.auditDeltaNegative,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.auditDeltaText,
+                                  isPositive
+                                    ? styles.auditDeltaTextPositive
+                                    : styles.auditDeltaTextNegative,
+                                ]}
+                              >
+                                {displayPts > 0 ? `+${displayPts}` : String(displayPts)} pts
+                              </Text>
+                            </View>
+                            <Text style={styles.auditTypeText}>
+                              {String(log.transaction_type || 'adjustment').toUpperCase()}
+                            </Text>
+                          </View>
+                          <Text style={styles.auditDescText}>
+                            {log.description || log.reason || 'Manual balance adjustment'}
+                          </Text>
+                          <Text style={styles.historyDateText}>
+                            🕒 {formatHumanDateTime(log.created_at || log.timestamp)}
+                          </Text>
+                        </View>
+                      );
+                    })
+                  )}
+                </>
+              )}
+            </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Adjust Loyalty Modal */}
+      <Modal
+        visible={modalVisible}
+        animationType="fade"
+        transparent
+        onRequestClose={closeLoyaltyModal}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <TouchableOpacity
+            style={StyleSheet.absoluteFill}
+            activeOpacity={1}
+            onPress={closeLoyaltyModal}
+          />
+          <View style={styles.modalContent}>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              <View style={styles.modalHeaderRow}>
+                <View style={{ flex: 1, marginRight: SPACING.sm }}>
+                  <Text style={styles.modalTitle}>Adjust Loyalty Balance</Text>
+                  <Text style={styles.modalSubtitle}>
+                    Customer: {targetCustomer?.name || targetCustomer?.username} (Current: {targetCustomer?.loyalty_points} pts)
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={closeLoyaltyModal}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                >
+                  <Text style={styles.modalCloseIcon}>✕</Text>
+                </TouchableOpacity>
+              </View>
+
+              <Text style={styles.inputLabel}>New Loyalty Points Balance</Text>
+              <TextInput
+                style={[styles.modalInput, loyaltyError ? styles.modalInputError : null]}
+                value={pointsInput}
+                onChangeText={handlePointsChange}
+                keyboardType="number-pad"
+                placeholder="0"
+                placeholderTextColor={COLORS.superAdmin.muted}
+              />
+
+              {/* Stepper Controls */}
+              <View style={styles.stepperRow}>
+                {[-10, -1, 1, 10].map((delta) => {
+                  const isDisabled = delta < 0 && currentNumericPoints === 0;
+                  return (
+                    <TouchableOpacity
+                      key={String(delta)}
+                      style={[
+                        styles.stepperButton,
+                        delta > 0 ? styles.stepperButtonAdd : styles.stepperButtonSub,
+                        isDisabled && styles.stepperButtonDisabled,
+                      ]}
+                      onPress={() => stepPoints(delta)}
+                      disabled={isDisabled}
+                      activeOpacity={0.75}
+                    >
+                      <Text
+                        style={[
+                          styles.stepperButtonText,
+                          isDisabled && styles.stepperButtonTextDisabled,
+                        ]}
+                      >
+                        {delta > 0 ? `+${delta}` : String(delta)}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {loyaltyError ? <Text style={styles.inlineErrorText}>{loyaltyError}</Text> : null}
+
+              <Text style={styles.inputLabel}>Audit Reason Note (Mandatory)</Text>
+              <TextInput
+                style={styles.modalInput}
+                placeholder="e.g. Compensation for late delivery"
+                placeholderTextColor={COLORS.superAdmin.muted}
+                value={reasonInput}
+                onChangeText={(val) => {
+                  setReasonInput(val);
+                  if (val.trim() && loyaltyError?.includes('reason')) {
+                    setLoyaltyError(null);
+                  }
+                }}
+              />
+
+              <View style={styles.modalActions}>
+                <TouchableOpacity
+                  style={styles.cancelModalButton}
+                  onPress={closeLoyaltyModal}
+                >
+                  <Text style={styles.cancelModalText}>Cancel</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.submitModalButton}
+                  onPress={handleSavePoints}
+                  disabled={isSubmitting}
+                >
+                  {isSubmitting ? (
+                    <ActivityIndicator color="#FFF" />
+                  ) : (
+                    <Text style={styles.submitModalText}>Update Points</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
     </SafeAreaView>
   );
@@ -300,7 +689,7 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.round,
   },
   countBadgeText: {
-    color: COLORS.superAdmin.accent,
+    color: '#60A5FA',
     fontSize: 12,
     fontWeight: 'bold',
   },
@@ -325,6 +714,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     padding: SPACING.md,
+    paddingBottom: 100,
   },
   card: {
     backgroundColor: COLORS.superAdmin.card,
@@ -354,6 +744,7 @@ const styles = StyleSheet.create({
   },
   infoBox: {
     flex: 1,
+    marginRight: SPACING.sm,
   },
   customerName: {
     color: COLORS.superAdmin.text,
@@ -374,6 +765,7 @@ const styles = StyleSheet.create({
   pointsPill: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 0,
     backgroundColor: 'rgba(139, 92, 246, 0.15)',
     borderColor: '#8B5CF6',
     borderWidth: 1,
@@ -396,7 +788,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.superAdmin.bg,
     padding: SPACING.sm,
     borderRadius: RADIUS.sm,
-    marginBottom: SPACING.sm,
+    marginBottom: SPACING.xs,
   },
   statItem: {
     alignItems: 'center',
@@ -414,16 +806,25 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     marginTop: 2,
   },
+  cardFooterRow: {
+    alignItems: 'flex-end',
+    marginBottom: SPACING.xs,
+  },
+  tapHintText: {
+    color: '#93C5FD',
+    fontSize: 11,
+    fontWeight: '600',
+  },
   adjustButton: {
-    backgroundColor: 'rgba(139, 92, 246, 0.12)',
-    borderColor: 'rgba(139, 92, 246, 0.3)',
+    backgroundColor: 'rgba(139, 92, 246, 0.15)',
+    borderColor: 'rgba(139, 92, 246, 0.4)',
     borderWidth: 1,
     paddingVertical: SPACING.sm,
     borderRadius: RADIUS.sm,
     alignItems: 'center',
   },
   adjustButtonText: {
-    color: '#A78BFA',
+    color: '#C4B5FD',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -441,6 +842,14 @@ const styles = StyleSheet.create({
     padding: SPACING.lg,
     maxHeight: '90%',
   },
+  detailModalContent: {
+    backgroundColor: COLORS.superAdmin.card,
+    borderColor: COLORS.superAdmin.border,
+    borderWidth: 1,
+    borderRadius: RADIUS.lg,
+    padding: SPACING.lg,
+    maxHeight: '90%',
+  },
   modalHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -448,7 +857,7 @@ const styles = StyleSheet.create({
     marginBottom: SPACING.xs,
   },
   modalCloseIcon: {
-    color: COLORS.superAdmin.muted,
+    color: COLORS.superAdmin.textSecondary,
     fontSize: 18,
     fontWeight: 'bold',
     padding: 4,
@@ -459,16 +868,154 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
   },
   modalSubtitle: {
-    color: COLORS.superAdmin.muted,
+    color: COLORS.superAdmin.textSecondary,
     fontSize: 12,
     marginBottom: SPACING.md,
     marginTop: 2,
   },
-  inputLabel: {
+  detailSummaryCard: {
+    backgroundColor: COLORS.superAdmin.bg,
+    borderColor: COLORS.superAdmin.border,
+    borderWidth: 1,
+    borderRadius: RADIUS.md,
+    padding: SPACING.md,
+    marginBottom: SPACING.md,
+  },
+  detailSummaryTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: SPACING.sm,
+  },
+  detailInfoText: {
+    color: COLORS.superAdmin.textSecondary,
+    fontSize: 12,
+    marginBottom: 2,
+  },
+  detailMetricsRow: {
+    flexDirection: 'row',
+    gap: SPACING.sm,
+  },
+  detailMetricBox: {
+    flex: 1,
+    backgroundColor: COLORS.superAdmin.card,
+    borderRadius: RADIUS.sm,
+    padding: SPACING.sm,
+    alignItems: 'center',
+  },
+  sectionHeader: {
+    color: COLORS.superAdmin.text,
+    fontSize: 14,
+    fontWeight: '700',
+    marginBottom: SPACING.xs,
+  },
+  sectionEmptyBox: {
+    backgroundColor: COLORS.superAdmin.bg,
+    borderColor: COLORS.superAdmin.border,
+    borderWidth: 1,
+    borderRadius: RADIUS.sm,
+    padding: SPACING.md,
+    alignItems: 'center',
+    marginBottom: SPACING.sm,
+  },
+  sectionEmptyText: {
     color: COLORS.superAdmin.muted,
+    fontSize: 12,
+  },
+  historyItemCard: {
+    backgroundColor: COLORS.superAdmin.bg,
+    borderColor: COLORS.superAdmin.border,
+    borderWidth: 1,
+    borderRadius: RADIUS.sm,
+    padding: SPACING.sm,
+    marginBottom: SPACING.xs,
+  },
+  historyItemTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  historyOrderId: {
+    color: '#60A5FA',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  historyBrandText: {
+    color: COLORS.superAdmin.text,
+    fontSize: 12,
+    fontWeight: '600',
+    marginBottom: 3,
+  },
+  historyMetaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  historyMetaText: {
+    color: COLORS.superAdmin.textSecondary,
+    fontSize: 11,
+  },
+  historyTotalText: {
+    color: '#34D399',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  historyDateText: {
+    color: COLORS.superAdmin.muted,
+    fontSize: 10,
+    marginTop: 4,
+  },
+  auditLogItem: {
+    backgroundColor: COLORS.superAdmin.bg,
+    borderColor: COLORS.superAdmin.border,
+    borderWidth: 1,
+    borderRadius: RADIUS.sm,
+    padding: SPACING.sm,
+    marginBottom: SPACING.xs,
+  },
+  auditLogTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  auditDeltaPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: RADIUS.round,
+  },
+  auditDeltaPositive: {
+    backgroundColor: 'rgba(16, 185, 129, 0.18)',
+  },
+  auditDeltaNegative: {
+    backgroundColor: 'rgba(239, 68, 68, 0.18)',
+  },
+  auditDeltaText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  auditDeltaTextPositive: {
+    color: '#34D399',
+  },
+  auditDeltaTextNegative: {
+    color: '#FCA5A5',
+  },
+  auditTypeText: {
+    color: COLORS.superAdmin.muted,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  auditDescText: {
+    color: COLORS.superAdmin.textSecondary,
+    fontSize: 12,
+  },
+  inputLabel: {
+    color: COLORS.superAdmin.textSecondary,
     fontSize: 12,
     fontWeight: '600',
     marginBottom: 4,
+    marginTop: SPACING.xs,
   },
   modalInput: {
     backgroundColor: COLORS.superAdmin.bg,
@@ -479,6 +1026,49 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.md,
     paddingVertical: SPACING.sm,
     fontSize: 14,
+    marginBottom: SPACING.sm,
+  },
+  modalInputError: {
+    borderColor: '#F87171',
+  },
+  stepperRow: {
+    flexDirection: 'row',
+    gap: SPACING.xs,
+    marginBottom: SPACING.sm,
+  },
+  stepperButton: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepperButtonSub: {
+    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    borderColor: 'rgba(248, 113, 113, 0.45)',
+  },
+  stepperButtonAdd: {
+    backgroundColor: 'rgba(59, 130, 246, 0.18)',
+    borderColor: 'rgba(96, 165, 250, 0.45)',
+  },
+  stepperButtonDisabled: {
+    backgroundColor: COLORS.superAdmin.bg,
+    borderColor: COLORS.superAdmin.border,
+    opacity: 0.45,
+  },
+  stepperButtonText: {
+    color: COLORS.superAdmin.text,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  stepperButtonTextDisabled: {
+    color: COLORS.superAdmin.muted,
+  },
+  inlineErrorText: {
+    color: '#FCA5A5',
+    fontSize: 12,
+    fontWeight: '600',
     marginBottom: SPACING.sm,
   },
   modalActions: {
@@ -494,7 +1084,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.superAdmin.bg,
   },
   cancelModalText: {
-    color: COLORS.superAdmin.muted,
+    color: COLORS.superAdmin.textSecondary,
     fontSize: 14,
     fontWeight: '600',
   },

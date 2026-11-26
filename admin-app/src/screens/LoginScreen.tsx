@@ -12,30 +12,51 @@ import {
   StatusBar,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { Ionicons } from '@expo/vector-icons';
 import { COLORS, SPACING, RADIUS, SHADOWS } from '../theme';
 import { useAppDispatch, useAppSelector } from '../store';
-import { loginStaffThunk, clearAuthError } from '../store/authSlice';
-import { changeOwnPassword, getActiveBaseUrl } from '../services/api';
+import {
+  loginStaffThunk,
+  logoutStaffThunk,
+  clearAuthError,
+  completeFirstPasswordChange,
+} from '../store/authSlice';
+import {
+  changeOwnPassword,
+  getActiveBaseUrl,
+  loginStaff,
+  setStoredTokens,
+  sanitizeErrorMessage,
+} from '../services/api';
 import { ServerConfigModal } from '../components/ServerConfigModal';
 
 export const LoginScreen = () => {
   const dispatch = useAppDispatch();
-  const { isLoading, error } = useAppSelector((state) => state.auth);
+  const { isLoading, error, user } = useAppSelector((state) => state.auth);
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [validationError, setValidationError] = useState<string | null>(null);
   const [showServerModal, setShowServerModal] = useState(false);
   const [activeServer, setActiveServer] = useState<string>(getActiveBaseUrl());
 
   // Password change state for first-time login
   const [showPasswordChange, setShowPasswordChange] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [passwordChangeLoading, setPasswordChangeLoading] = useState(false);
   const [passwordChangeError, setPasswordChangeError] = useState<string | null>(null);
   const [passwordChangeSuccess, setPasswordChangeSuccess] = useState(false);
 
   const [logoTapCount, setLogoTapCount] = useState(0);
+
+  const isPasswordChangeRequired = showPasswordChange || Boolean(user?.mustChangePassword);
+  const needsManualCurrentPassword = isPasswordChangeRequired && !password;
 
   const handleLogoPress = () => {
     if (__DEV__) {
@@ -49,20 +70,33 @@ export const LoginScreen = () => {
   };
 
   const handleLogin = async () => {
-    if (!username.trim() || !password.trim()) {
+    if (!username.trim()) {
+      setValidationError('Please enter your staff username or email.');
       return;
     }
+    if (!password.trim()) {
+      setValidationError('Please enter your password.');
+      return;
+    }
+    setValidationError(null);
     dispatch(clearAuthError());
     const resultAction = await dispatch(loginStaffThunk({ username: username.trim(), password }));
 
     if (loginStaffThunk.fulfilled.match(resultAction)) {
       if (resultAction.payload.user.mustChangePassword) {
+        setCurrentPassword(password);
+        setPasswordChangeError(null);
         setShowPasswordChange(true);
       }
     }
   };
 
   const handleChangePassword = async () => {
+    const oldPass = (password || currentPassword).trim();
+    if (!oldPass) {
+      setPasswordChangeError('Please enter your current password.');
+      return;
+    }
     if (!newPassword || newPassword.length < 6) {
       setPasswordChangeError('New password must be at least 6 characters');
       return;
@@ -75,27 +109,60 @@ export const LoginScreen = () => {
     setPasswordChangeLoading(true);
     setPasswordChangeError(null);
     try {
-      await changeOwnPassword(newPassword);
+      await changeOwnPassword(oldPass, newPassword);
+      let freshToken: string | undefined;
+      let freshRefresh: string | undefined;
+      const accountUsername = user?.username || username.trim();
+      if (accountUsername) {
+        try {
+          const refreshedLogin = await loginStaff(accountUsername, newPassword);
+          freshToken = refreshedLogin.access;
+          freshRefresh = refreshedLogin.refresh;
+          await setStoredTokens(freshToken, freshRefresh);
+        } catch {
+          // Password already updated on backend; complete transition with current token
+        }
+      }
       setPasswordChangeSuccess(true);
       setShowPasswordChange(false);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      dispatch(completeFirstPasswordChange({ token: freshToken, refreshToken: freshRefresh }));
     } catch (err: any) {
-      setPasswordChangeError(err?.message || 'Failed to update password');
+      setPasswordChangeError(
+        err?.userFriendlyMessage ||
+          err?.response?.data?.error ||
+          sanitizeErrorMessage(err) ||
+          'Failed to update password'
+      );
     } finally {
       setPasswordChangeLoading(false);
     }
   };
 
-  const isNetworkError = error && (
-    error.toLowerCase().includes('unable to reach') ||
-    error.toLowerCase().includes('network') ||
-    error.toLowerCase().includes('timed out') ||
-    error.toLowerCase().includes('offline')
+  const handleSwitchAccount = async () => {
+    setShowPasswordChange(false);
+    setCurrentPassword('');
+    setNewPassword('');
+    setConfirmPassword('');
+    setPasswordChangeError(null);
+    await dispatch(logoutStaffThunk());
+  };
+
+  const displayedError = validationError || error;
+
+  const isNetworkError = displayedError && (
+    displayedError.toLowerCase().includes('unable to reach') ||
+    displayedError.toLowerCase().includes('network') ||
+    displayedError.toLowerCase().includes('timed out') ||
+    displayedError.toLowerCase().includes('offline')
   );
 
   return (
     <KeyboardAvoidingView
       style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <StatusBar barStyle="light-content" backgroundColor={COLORS.superAdmin.bg} />
 
@@ -118,17 +185,17 @@ export const LoginScreen = () => {
               <Text style={styles.logoText}>GF</Text>
             </LinearGradient>
           </TouchableOpacity>
-          <Text style={styles.appTitle}>GetFood Manager</Text>
+          <Text style={styles.appTitle}>GetFood Partner</Text>
           <Text style={styles.appSubtitle}>Branch Operations & HQ Command</Text>
         </View>
 
-        {!showPasswordChange ? (
+        {!isPasswordChangeRequired ? (
           <View style={styles.card}>
             <Text style={styles.cardTitle}>Staff Sign In</Text>
 
-            {error ? (
+            {displayedError ? (
               <View style={styles.errorContainer}>
-                <Text style={styles.errorText}>{error}</Text>
+                <Text style={styles.errorText}>{displayedError}</Text>
                 {__DEV__ && isNetworkError ? (
                   <TouchableOpacity
                     style={styles.errorActionButton}
@@ -146,7 +213,10 @@ export const LoginScreen = () => {
               <TextInput
                 style={styles.input}
                 value={username}
-                onChangeText={setUsername}
+                onChangeText={(text) => {
+                  setUsername(text);
+                  if (validationError) setValidationError(null);
+                }}
                 placeholder="Enter username (e.g. admin or manager_*)"
                 placeholderTextColor={COLORS.neutral400}
                 autoCapitalize="none"
@@ -156,14 +226,33 @@ export const LoginScreen = () => {
 
             <View style={styles.inputGroup}>
               <Text style={styles.label}>Password</Text>
-              <TextInput
-                style={styles.input}
-                value={password}
-                onChangeText={setPassword}
-                placeholder="Enter password"
-                placeholderTextColor={COLORS.neutral400}
-                secureTextEntry
-              />
+              <View style={styles.passwordWrapper}>
+                <TextInput
+                  style={styles.passwordInput}
+                  value={password}
+                  onChangeText={(text) => {
+                    setPassword(text);
+                    if (validationError) setValidationError(null);
+                  }}
+                  placeholder="Enter password"
+                  placeholderTextColor={COLORS.neutral400}
+                  secureTextEntry={!showPassword}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+                <TouchableOpacity
+                  style={styles.eyeToggleBtn}
+                  onPress={() => setShowPassword((prev) => !prev)}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  <Ionicons
+                    name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                    size={20}
+                    color={COLORS.superAdmin.muted}
+                  />
+                </TouchableOpacity>
+              </View>
             </View>
 
             <TouchableOpacity
@@ -192,28 +281,87 @@ export const LoginScreen = () => {
               </View>
             ) : null}
 
+            {needsManualCurrentPassword ? (
+              <View style={styles.inputGroup}>
+                <Text style={styles.label}>Current Password</Text>
+                <View style={styles.passwordWrapper}>
+                  <TextInput
+                    style={styles.passwordInput}
+                    value={currentPassword}
+                    onChangeText={setCurrentPassword}
+                    placeholder="Enter temporary password"
+                    placeholderTextColor={COLORS.neutral400}
+                    secureTextEntry={!showCurrentPassword}
+                    autoCapitalize="none"
+                  />
+                  <TouchableOpacity
+                    style={styles.eyeToggleBtn}
+                    onPress={() => setShowCurrentPassword((prev) => !prev)}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    accessibilityLabel={showCurrentPassword ? 'Hide current password' : 'Show current password'}
+                  >
+                    <Ionicons
+                      name={showCurrentPassword ? 'eye-off-outline' : 'eye-outline'}
+                      size={20}
+                      color={COLORS.superAdmin.muted}
+                    />
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ) : null}
+
             <View style={styles.inputGroup}>
               <Text style={styles.label}>New Password</Text>
-              <TextInput
-                style={styles.input}
-                value={newPassword}
-                onChangeText={setNewPassword}
-                placeholder="Enter new password (min 6 chars)"
-                placeholderTextColor={COLORS.neutral400}
-                secureTextEntry
-              />
+              <View style={styles.passwordWrapper}>
+                <TextInput
+                  style={styles.passwordInput}
+                  value={newPassword}
+                  onChangeText={setNewPassword}
+                  placeholder="Enter new password (min 6 chars)"
+                  placeholderTextColor={COLORS.neutral400}
+                  secureTextEntry={!showNewPassword}
+                  autoCapitalize="none"
+                />
+                <TouchableOpacity
+                  style={styles.eyeToggleBtn}
+                  onPress={() => setShowNewPassword((prev) => !prev)}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  accessibilityLabel={showNewPassword ? 'Hide new password' : 'Show new password'}
+                >
+                  <Ionicons
+                    name={showNewPassword ? 'eye-off-outline' : 'eye-outline'}
+                    size={20}
+                    color={COLORS.superAdmin.muted}
+                  />
+                </TouchableOpacity>
+              </View>
             </View>
 
             <View style={styles.inputGroup}>
               <Text style={styles.label}>Confirm New Password</Text>
-              <TextInput
-                style={styles.input}
-                value={confirmPassword}
-                onChangeText={setConfirmPassword}
-                placeholder="Re-enter new password"
-                placeholderTextColor={COLORS.neutral400}
-                secureTextEntry
-              />
+              <View style={styles.passwordWrapper}>
+                <TextInput
+                  style={styles.passwordInput}
+                  value={confirmPassword}
+                  onChangeText={setConfirmPassword}
+                  placeholder="Re-enter new password"
+                  placeholderTextColor={COLORS.neutral400}
+                  secureTextEntry={!showConfirmPassword}
+                  autoCapitalize="none"
+                />
+                <TouchableOpacity
+                  style={styles.eyeToggleBtn}
+                  onPress={() => setShowConfirmPassword((prev) => !prev)}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  accessibilityLabel={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                >
+                  <Ionicons
+                    name={showConfirmPassword ? 'eye-off-outline' : 'eye-outline'}
+                    size={20}
+                    color={COLORS.superAdmin.muted}
+                  />
+                </TouchableOpacity>
+              </View>
             </View>
 
             <TouchableOpacity
@@ -227,6 +375,15 @@ export const LoginScreen = () => {
               ) : (
                 <Text style={styles.buttonText}>Update Password & Continue</Text>
               )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.switchAccountBtn}
+              onPress={handleSwitchAccount}
+              disabled={passwordChangeLoading}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.switchAccountText}>Sign out &amp; switch account</Text>
             </TouchableOpacity>
           </View>
         )}
@@ -339,6 +496,27 @@ const styles = StyleSheet.create({
     borderColor: COLORS.superAdmin.border,
     borderWidth: 1,
   },
+  passwordWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.superAdmin.bg,
+    borderRadius: RADIUS.sm,
+    borderColor: COLORS.superAdmin.border,
+    borderWidth: 1,
+  },
+  passwordInput: {
+    flex: 1,
+    color: COLORS.superAdmin.text,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm + 2,
+    fontSize: 15,
+  },
+  eyeToggleBtn: {
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   button: {
     backgroundColor: COLORS.superAdmin.primary,
     borderRadius: RADIUS.sm,
@@ -353,6 +531,16 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 16,
     fontWeight: 'bold',
+  },
+  switchAccountBtn: {
+    marginTop: SPACING.md,
+    alignItems: 'center',
+    paddingVertical: SPACING.xs,
+  },
+  switchAccountText: {
+    color: COLORS.superAdmin.muted,
+    fontSize: 13,
+    fontWeight: '600',
   },
   topBar: {
     position: 'absolute',

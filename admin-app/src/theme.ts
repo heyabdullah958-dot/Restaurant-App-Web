@@ -58,24 +58,24 @@ export const COLORS = {
     cardElevated: '#FFFFFF',
     border: '#E4E4E7',
     text: '#09090B',
-    textSecondary: '#52525B',
-    muted: '#71717A',
+    textSecondary: '#3F3F46',
+    muted: '#52525B',
     primary: '#EA580C',
     secondary: '#F97316',
-    tint: 'rgba(234, 88, 12, 0.12)',
+    tint: 'rgba(234, 88, 12, 0.14)',
+    activeTabBg: '#EA580C',
+    activeTabIcon: '#FFFFFF',
+    activeTabText: '#C2410C',
     vipGold: '#D97706',
   },
 
-  // 7 Restaurant Brand Accents
+  // Active Restaurant Brand Accents
   brands: {
-    seenbanao: '#EA580C',
     dineatblue: '#0284C7',
     jushhpk: '#DC2626',
     tandooristoppk: '#B45309',
-    sandmelts: '#059669',
-    birdmanfoodspk: '#9333EA',
     getafomo: '#DB2777',
-  },
+  } as Record<string, string>,
 };
 
 export const SPACING = {

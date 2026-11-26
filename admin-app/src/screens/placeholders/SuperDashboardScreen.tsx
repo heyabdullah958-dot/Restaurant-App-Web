@@ -3,25 +3,32 @@ import {
   View,
   Text,
   StyleSheet,
-  SafeAreaView,
   StatusBar,
   ScrollView,
   TouchableOpacity,
   ActivityIndicator,
   RefreshControl,
-  Dimensions,
   Modal,
   Linking,
 } from 'react-native';
-import { COLORS, SPACING, RADIUS, SHADOWS, TYPOGRAPHY } from '../../theme';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../../theme';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { fetchAnalyticsThunk } from '../../store/analyticsSlice';
-import { fetchReviews, CustomerReview, fetchRestaurantAnalytics, RestaurantAnalyticsData, BranchAnalyticsData } from '../../services/api';
-import { Card, StatusBadge, LoadingState, ErrorState, EmptyState } from '../../components/ui';
+import {
+  fetchReviews,
+  CustomerReview,
+  fetchRestaurantAnalytics,
+  RestaurantAnalyticsData,
+} from '../../services/api';
+import { Card, LoadingState, ErrorState } from '../../components/ui';
 
-const { width } = Dimensions.get('window');
+const formatBrandName = (name?: string, slug?: string): string => {
+  if (slug === 'dineatblue' || /dine\s*at\s*blue/i.test(name || '')) return 'Blue';
+  return name || 'Brand';
+};
 
-export const SuperDashboardScreen = () => {
+export const SuperDashboardScreen = ({ navigation }: any) => {
   const dispatch = useAppDispatch();
   const { data, isLoading, isRefreshing, error } = useAppSelector((state) => state.analytics);
 
@@ -46,21 +53,23 @@ export const SuperDashboardScreen = () => {
     loadReviews();
   };
 
-  const LAUNCH_BRAND_SLUGS = ['jushhpk', 'tandooristoppk', 'getafomo'];
-
   const summary = data?.summary;
   const dailyTrend = data?.daily_trend || [];
   const rawRestaurantBreakdown = data?.restaurant_breakdown || [];
-  const restaurantBreakdown = rawRestaurantBreakdown.filter(
-    (r) => !r.slug || LAUNCH_BRAND_SLUGS.includes(r.slug.toLowerCase())
+  const restaurantBreakdown = [...rawRestaurantBreakdown].sort(
+    (a, b) =>
+      Number(b.revenue_30d || 0) - Number(a.revenue_30d || 0) ||
+      Number(b.orders_30d || 0) - Number(a.orders_30d || 0) ||
+      Number(b.revenue_all_time || 0) - Number(a.revenue_all_time || 0) ||
+      String(a.name || '').localeCompare(String(b.name || ''))
   );
   const statusBreakdown = data?.status_breakdown || {};
 
   // Maximum revenue for trend scaling (with minimum scale of 1000)
-  const maxRevenue = Math.max(...dailyTrend.map((d) => d.revenue), 1000);
-  const totalTrendRevenue = dailyTrend.reduce((sum, d) => sum + d.revenue, 0);
-  const totalTrendOrders = dailyTrend.reduce((sum, d) => sum + d.orders, 0);
-  const isSparseData = dailyTrend.every((d) => d.revenue === 0);
+  const maxRevenue = Math.max(...dailyTrend.map((d) => Number(d.revenue || 0)), 1000);
+  const totalTrendRevenue = dailyTrend.reduce((sum, d) => sum + Number(d.revenue || 0), 0);
+  const totalTrendOrders = dailyTrend.reduce((sum, d) => sum + Number(d.orders || 0), 0);
+  const isSparseData = dailyTrend.every((d) => Number(d.revenue || 0) === 0);
 
   // Brand Drill-Down Modal State
   const [selectedBrandModal, setSelectedBrandModal] = React.useState<any | null>(null);
@@ -81,62 +90,18 @@ export const SuperDashboardScreen = () => {
     }
   };
 
-  // Status Insight Modal State
-  const [selectedStatusModal, setSelectedStatusModal] = React.useState<{
-    status: string;
-    label: string;
-    count: number;
-    color: string;
-    description: string;
-    slaTip: string;
-  } | null>(null);
-
-  const STATUS_DETAILS: Record<string, { label: string; color: string; description: string; slaTip: string }> = {
-    received: {
-      label: 'Received Orders',
-      color: '#6366F1',
-      description: 'Incoming customer orders awaiting branch confirmation.',
-      slaTip: 'Branch managers must review and accept received orders within 3 minutes per SLA.',
-    },
-    preparing: {
-      label: 'Kitchen Preparing',
-      color: '#F97316',
-      description: 'Orders actively being cooked or assembled at branch kitchen stations.',
-      slaTip: 'Standard kitchen preparation window is 15-20 minutes before rider handoff.',
-    },
-    out_for_delivery: {
-      label: 'Out for Delivery',
-      color: '#0284C7',
-      description: 'Orders picked up by assigned riders and currently in transit to customer addresses.',
-      slaTip: 'Target delivery transit window is under 25 minutes.',
-    },
-    delivered: {
-      label: 'Delivered Orders',
-      color: '#10B981',
-      description: 'Completed orders delivered to customer with payment received/settled.',
-      slaTip: 'Delivered orders trigger automated customer review prompts and loyalty credits.',
-    },
-  };
-
-  const handleOpenStatusModal = (statusKey: string) => {
-    const info = STATUS_DETAILS[statusKey] || {
-      label: statusKey.toUpperCase(),
-      color: '#3B82F6',
-      description: `Orders currently categorized under ${statusKey}.`,
-      slaTip: 'Track status lifecycle in accordance with standard platform SLAs.',
-    };
-    setSelectedStatusModal({
-      status: statusKey,
-      label: info.label,
-      count: statusBreakdown[statusKey] || 0,
-      color: info.color,
-      description: info.description,
-      slaTip: info.slaTip,
+  const handleOpenFilteredOrders = (
+    statusKey: 'received' | 'preparing' | 'out_for_delivery' | 'delivered'
+  ) => {
+    navigation?.navigate('OrderManagement', {
+      targetTab: statusKey === 'delivered' ? 'delivered' : 'active',
+      statusFilter: statusKey,
+      navNonce: Date.now(),
     });
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['left', 'right']}>
       <StatusBar barStyle="light-content" backgroundColor={COLORS.superAdmin.bg} />
       <ScrollView
         contentContainerStyle={styles.content}
@@ -185,10 +150,10 @@ export const SuperDashboardScreen = () => {
                   <Text style={styles.metricLabel}>Revenue Today</Text>
                 </View>
                 <Text style={styles.metricValue}>
-                  Rs. {summary?.revenue_today.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 }) || '0'}
+                  Rs. {Number(summary?.revenue_today || 0).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
                 </Text>
                 <Text style={styles.metricSub}>
-                  {summary?.orders_today || 0} Orders Today
+                  {Number(summary?.orders_today || 0)} Orders Today
                 </Text>
               </Card>
 
@@ -198,10 +163,10 @@ export const SuperDashboardScreen = () => {
                   <Text style={styles.metricLabel}>30-Day Revenue</Text>
                 </View>
                 <Text style={styles.metricValue}>
-                  Rs. {summary?.revenue_30d.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 }) || '0'}
+                  Rs. {Number(summary?.revenue_30d || 0).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
                 </Text>
                 <Text style={styles.metricSub}>
-                  {summary?.orders_30d || 0} Orders (30 Days)
+                  {Number(summary?.orders_30d || 0)} Orders (30 Days)
                 </Text>
               </Card>
 
@@ -210,9 +175,9 @@ export const SuperDashboardScreen = () => {
                   <Text style={styles.metricIcon}>👥</Text>
                   <Text style={styles.metricLabel}>Total Customers</Text>
                 </View>
-                <Text style={styles.metricValue}>{summary?.total_customers || 0}</Text>
+                <Text style={styles.metricValue}>{Number(summary?.total_customers || 0)}</Text>
                 <Text style={styles.metricSub}>
-                  + {summary?.total_guests || 0} Guest Accounts
+                  + {Number(summary?.total_guests || 0)} Guest Accounts
                 </Text>
               </Card>
 
@@ -221,43 +186,44 @@ export const SuperDashboardScreen = () => {
                   <Text style={styles.metricIcon}>🏪</Text>
                   <Text style={styles.metricLabel}>Active Brands</Text>
                 </View>
-                <Text style={styles.metricValue}>{summary?.total_restaurants || 0}</Text>
+                <Text style={styles.metricValue}>{Number(summary?.total_restaurants || 0)}</Text>
                 <Text style={styles.metricSub}>
-                  {summary?.total_loyalty_points.toLocaleString() || 0} Loyalty Points
+                  {Number(summary?.total_loyalty_points || 0).toLocaleString()} Loyalty Points
                 </Text>
               </Card>
             </View>
 
             {/* 7-Day Revenue & Order Trend Bar Chart */}
             <Card style={styles.sectionCard} themeMode="super">
-              <View style={styles.sectionTitleRow}>
-                <View style={{ flex: 1, marginRight: SPACING.xs }}>
-                  <Text style={styles.sectionTitle} numberOfLines={1}>📊 7-Day Revenue & Order Trend</Text>
-                  <Text style={styles.sectionSubtitle} numberOfLines={2}>
-                    Daily aggregated sales across all active tenant brands
+              <View style={styles.trendHeaderBlock}>
+                <Text style={styles.sectionTitle}>📊 7-Day Revenue & Order Trend</Text>
+                <View style={styles.trendSubtitleRow}>
+                  <Text style={styles.trendSubtitleText}>
+                    Daily aggregated sales across active brands
                   </Text>
-                </View>
-                <View style={[styles.trendSummaryPill, { flexShrink: 0 }]}>
-                  <Text style={styles.trendSummaryText} numberOfLines={1}>
-                    Rs. {Math.round(totalTrendRevenue).toLocaleString()} ({totalTrendOrders} ord)
-                  </Text>
+                  <View style={styles.trendSummaryPill}>
+                    <Text style={styles.trendSummaryText} numberOfLines={1}>
+                      Rs. {Math.round(totalTrendRevenue).toLocaleString()} ({totalTrendOrders} ord)
+                    </Text>
+                  </View>
                 </View>
               </View>
 
               <View style={styles.chartContainer}>
                 {dailyTrend.map((day, idx) => {
-                  const hasRevenue = day.revenue > 0;
+                  const dayRev = Number(day.revenue || 0);
+                  const hasRevenue = dayRev > 0;
                   const barHeightPercent = hasRevenue
-                    ? Math.max((day.revenue / maxRevenue) * 100, 12)
+                    ? Math.max((dayRev / maxRevenue) * 100, 12)
                     : 6;
 
                   return (
                     <View key={idx} style={styles.barColumn}>
                       <Text style={[styles.barValueText, hasRevenue && styles.barValueActive]}>
                         {hasRevenue
-                          ? day.revenue >= 1000
-                            ? `${(day.revenue / 1000).toFixed(1)}k`
-                            : `Rs.${day.revenue}`
+                          ? dayRev >= 1000
+                            ? `${(dayRev / 1000).toFixed(1)}k`
+                            : `Rs.${Math.round(dayRev)}`
                           : '0'}
                       </Text>
 
@@ -294,7 +260,7 @@ export const SuperDashboardScreen = () => {
               <View style={styles.statusRow}>
                 <TouchableOpacity
                   style={[styles.statusPill, { borderColor: '#6366F1' }]}
-                  onPress={() => handleOpenStatusModal('received')}
+                  onPress={() => handleOpenFilteredOrders('received')}
                   activeOpacity={0.7}
                 >
                   <Text style={styles.statusPillTitle}>Received</Text>
@@ -305,7 +271,7 @@ export const SuperDashboardScreen = () => {
 
                 <TouchableOpacity
                   style={[styles.statusPill, { borderColor: '#F97316' }]}
-                  onPress={() => handleOpenStatusModal('preparing')}
+                  onPress={() => handleOpenFilteredOrders('preparing')}
                   activeOpacity={0.7}
                 >
                   <Text style={styles.statusPillTitle}>Preparing</Text>
@@ -316,7 +282,7 @@ export const SuperDashboardScreen = () => {
 
                 <TouchableOpacity
                   style={[styles.statusPill, { borderColor: '#0284C7' }]}
-                  onPress={() => handleOpenStatusModal('out_for_delivery')}
+                  onPress={() => handleOpenFilteredOrders('out_for_delivery')}
                   activeOpacity={0.7}
                 >
                   <Text style={styles.statusPillTitle}>On Delivery</Text>
@@ -327,7 +293,7 @@ export const SuperDashboardScreen = () => {
 
                 <TouchableOpacity
                   style={[styles.statusPill, { borderColor: '#10B981' }]}
-                  onPress={() => handleOpenStatusModal('delivered')}
+                  onPress={() => handleOpenFilteredOrders('delivered')}
                   activeOpacity={0.7}
                 >
                   <Text style={styles.statusPillTitle}>Delivered</Text>
@@ -336,15 +302,17 @@ export const SuperDashboardScreen = () => {
                   </Text>
                 </TouchableOpacity>
               </View>
-              <Text style={styles.tapHintText}>👆 Tap any status pill to inspect SLA guidelines & operational advice</Text>
+              <Text style={styles.tapHintText}>
+                👆 Tap any status pill to open live HQ Orders filtered by that status
+              </Text>
             </Card>
 
             {/* Brand-Wise Performance Breakdown */}
             <Card style={styles.sectionCard} themeMode="super">
               <View style={styles.brandRankingHeaderRow}>
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, marginRight: SPACING.xs }}>
                   <Text style={styles.sectionTitle}>🏆 Brand Performance Ranking (30 Days)</Text>
-                  <Text style={styles.sectionSubtitle}>Top revenue generating restaurant brands</Text>
+                  <Text style={styles.sectionSubtitle}>Sorted strictly by 30-day revenue descending</Text>
                 </View>
                 <View style={styles.brandTapBadge}>
                   <Text style={styles.brandTapBadgeText}>Interactive</Text>
@@ -362,15 +330,15 @@ export const SuperDashboardScreen = () => {
                     <Text style={styles.brandRankText}>#{idx + 1}</Text>
                   </View>
                   <View style={styles.brandInfo}>
-                    <Text style={styles.brandName}>{rest.name}</Text>
+                    <Text style={styles.brandName}>{formatBrandName(rest.name, rest.slug)}</Text>
                     <Text style={styles.brandSlug}>@{rest.slug}</Text>
                   </View>
                   <View style={styles.brandStats}>
                     <Text style={styles.brandRevenue}>
-                      Rs. {rest.revenue_30d.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
+                      Rs. {Number(rest.revenue_30d || 0).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
                     </Text>
                     <Text style={styles.brandOrders}>
-                      {rest.orders_30d} orders (Avg: Rs.{Math.round(rest.avg_order)})
+                      {Number(rest.orders_30d || 0)} orders (Avg: Rs.{Math.round(Number(rest.avg_order || 0))})
                     </Text>
                   </View>
                   <Text style={styles.brandChevron}>›</Text>
@@ -381,10 +349,12 @@ export const SuperDashboardScreen = () => {
 
             {/* Customer Reviews & Feedback Section */}
             <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Customer Feedback & Ratings</Text>
-              <Text style={styles.sectionBadge}>
-                {reviews.length} Verified Reviews
-              </Text>
+              <Text style={[styles.sectionTitle, { flexShrink: 1 }]}>Customer Feedback & Ratings</Text>
+              <View style={styles.sectionBadgePill}>
+                <Text style={styles.sectionBadge}>
+                  {reviews.length} Verified Reviews
+                </Text>
+              </View>
             </View>
 
             {loadingReviews ? (
@@ -399,7 +369,7 @@ export const SuperDashboardScreen = () => {
                   <View style={styles.reviewHeader}>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.reviewUser}>👤 {rev.user_name || 'Customer'}</Text>
-                      <Text style={styles.reviewBrandTag}>🏪 {rev.restaurant_name}</Text>
+                      <Text style={styles.reviewBrandTag}>🏪 {formatBrandName(rev.restaurant_name)}</Text>
                     </View>
                     <Text style={styles.reviewStars}>
                       {'⭐'.repeat(Math.min(Math.max(rev.rating, 1), 5))}
@@ -436,7 +406,9 @@ export const SuperDashboardScreen = () => {
             <View style={styles.modalHeader}>
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Text style={styles.modalTitle}>🏪 {selectedBrandModal?.name}</Text>
+                  <Text style={[styles.modalTitle, { flexShrink: 1 }]} numberOfLines={2}>
+                    🏪 {formatBrandName(selectedBrandModal?.name, selectedBrandModal?.slug)}
+                  </Text>
                   <View style={styles.modalLivePill}>
                     <Text style={styles.modalLiveText}>ACTIVE BRAND</Text>
                   </View>
@@ -458,7 +430,7 @@ export const SuperDashboardScreen = () => {
                 <View style={styles.drillCard}>
                   <Text style={styles.drillLabel}>30-DAY REVENUE</Text>
                   <Text style={[styles.drillValue, { color: '#38BDF8' }]}>
-                    Rs. {selectedBrandModal?.revenue_30d?.toLocaleString() || '0'}
+                    Rs. {Number(selectedBrandModal?.revenue_30d || 0).toLocaleString()}
                   </Text>
                   <Text style={styles.drillSub}>Delivered Sales</Text>
                 </View>
@@ -466,7 +438,7 @@ export const SuperDashboardScreen = () => {
                 <View style={styles.drillCard}>
                   <Text style={styles.drillLabel}>30-DAY ORDERS</Text>
                   <Text style={[styles.drillValue, { color: '#FCD34D' }]}>
-                    {selectedBrandModal?.orders_30d || 0}
+                    {Number(selectedBrandModal?.orders_30d || 0)}
                   </Text>
                   <Text style={styles.drillSub}>Total Completed</Text>
                 </View>
@@ -474,7 +446,7 @@ export const SuperDashboardScreen = () => {
                 <View style={styles.drillCard}>
                   <Text style={styles.drillLabel}>AVG ORDER VALUE</Text>
                   <Text style={[styles.drillValue, { color: '#34D399' }]}>
-                    Rs. {Math.round(selectedBrandModal?.avg_order || 0)}
+                    Rs. {Math.round(Number(selectedBrandModal?.avg_order || 0))}
                   </Text>
                   <Text style={styles.drillSub}>Ticket Size</Text>
                 </View>
@@ -482,8 +454,8 @@ export const SuperDashboardScreen = () => {
                 <View style={styles.drillCard}>
                   <Text style={styles.drillLabel}>PLATFORM SHARE</Text>
                   <Text style={[styles.drillValue, { color: '#A78BFA' }]}>
-                    {summary?.revenue_30d && summary.revenue_30d > 0
-                      ? `${Math.round(((selectedBrandModal?.revenue_30d || 0) / summary.revenue_30d) * 100)}%`
+                    {summary?.revenue_30d && Number(summary.revenue_30d) > 0
+                      ? `${Math.round((Number(selectedBrandModal?.revenue_30d || 0) / Number(summary.revenue_30d)) * 100)}%`
                       : '0%'}
                   </Text>
                   <Text style={styles.drillSub}>30-Day Contribution</Text>
@@ -493,7 +465,7 @@ export const SuperDashboardScreen = () => {
               {/* All-Time Performance Strip */}
               <View style={styles.allTimeStrip}>
                 <Text style={styles.allTimeText}>
-                  📈 All-Time Total: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>Rs. {selectedBrandModal?.revenue_all_time?.toLocaleString() || '0'}</Text> across <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{selectedBrandModal?.orders_all_time || 0} orders</Text>
+                  📈 All-Time Total: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>Rs. {Number(selectedBrandModal?.revenue_all_time || 0).toLocaleString()}</Text> across <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{Number(selectedBrandModal?.orders_all_time || 0)} orders</Text>
                 </Text>
               </View>
 
@@ -532,13 +504,13 @@ export const SuperDashboardScreen = () => {
                     <View style={styles.branchStatsGrid}>
                       <View style={styles.branchStatItem}>
                         <Text style={styles.branchStatLabel}>30-DAY REVENUE</Text>
-                        <Text style={styles.branchStatValue}>Rs. {b.revenue_30d.toLocaleString()}</Text>
-                        <Text style={styles.branchStatShare}>{b.revenue_share_pct}% of brand sales</Text>
+                        <Text style={styles.branchStatValue}>Rs. {Number(b.revenue_30d || 0).toLocaleString()}</Text>
+                        <Text style={styles.branchStatShare}>{Number(b.revenue_share_pct || 0)}% of brand sales</Text>
                       </View>
 
                       <View style={styles.branchStatItem}>
                         <Text style={styles.branchStatLabel}>DELIVERED ORDERS</Text>
-                        <Text style={styles.branchStatValue}>{b.orders_30d} orders</Text>
+                        <Text style={styles.branchStatValue}>{Number(b.orders_30d || 0)} orders</Text>
                         <Text style={styles.branchStatShare}>30-Day Period</Text>
                       </View>
                     </View>
@@ -573,49 +545,6 @@ export const SuperDashboardScreen = () => {
               activeOpacity={0.8}
             >
               <Text style={styles.modalBottomCloseText}>Done Viewing</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-
-      {/* ─── Global Status SLA Insight Modal ─── */}
-      <Modal
-        visible={!!selectedStatusModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSelectedStatusModal(null)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.statusModalCard}>
-            <View style={styles.statusModalHeader}>
-              <Text style={styles.statusModalEmoji}>📋</Text>
-              <Text style={[styles.statusModalTitle, { color: selectedStatusModal?.color }]}>
-                {selectedStatusModal?.label}
-              </Text>
-            </View>
-
-            <View style={styles.statusCountBox}>
-              <Text style={[styles.statusBigCount, { color: selectedStatusModal?.color }]}>
-                {selectedStatusModal?.count}
-              </Text>
-              <Text style={styles.statusCountSub}>Orders currently in this pipeline stage</Text>
-            </View>
-
-            <View style={styles.statusDescBox}>
-              <Text style={styles.statusDescText}>{selectedStatusModal?.description}</Text>
-            </View>
-
-            <View style={styles.slaGuidanceBox}>
-              <Text style={styles.slaGuidanceTitle}>⏱️ Operational SLA Benchmark</Text>
-              <Text style={styles.slaGuidanceText}>{selectedStatusModal?.slaTip}</Text>
-            </View>
-
-            <TouchableOpacity
-              style={[styles.statusModalCloseBtn, { backgroundColor: selectedStatusModal?.color || COLORS.superAdmin.accent }]}
-              onPress={() => setSelectedStatusModal(null)}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.statusModalCloseText}>Close Insight</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -714,7 +643,7 @@ const styles = StyleSheet.create({
     marginBottom: SPACING.md,
   },
   metricCard: {
-    width: (width - SPACING.md * 3) / 2,
+    width: '48%',
     marginBottom: SPACING.md,
   },
   metricHeader: {
@@ -745,12 +674,21 @@ const styles = StyleSheet.create({
   sectionCard: {
     marginBottom: SPACING.md,
   },
-  sectionTitleRow: {
+  trendHeaderBlock: {
+    marginBottom: SPACING.sm,
+  },
+  trendSubtitleRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: SPACING.xs,
-    width: '100%',
+    gap: SPACING.xs,
+    marginTop: 4,
+  },
+  trendSubtitleText: {
+    color: COLORS.superAdmin.muted,
+    fontSize: 12,
+    flexShrink: 1,
   },
   sectionTitle: {
     ...TYPOGRAPHY.h3,
@@ -768,7 +706,6 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: RADIUS.round,
     flexShrink: 0,
-    maxWidth: 175,
   },
   trendSummaryText: {
     color: '#60A5FA',
@@ -991,14 +928,23 @@ const styles = StyleSheet.create({
   },
   sectionHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: SPACING.xs,
     marginTop: SPACING.md,
     marginBottom: SPACING.sm,
   },
+  sectionBadgePill: {
+    backgroundColor: 'rgba(59, 130, 246, 0.15)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: RADIUS.round,
+    flexShrink: 0,
+  },
   sectionBadge: {
-    fontSize: 12,
-    color: COLORS.superAdmin.accent,
+    fontSize: 11,
+    color: '#60A5FA',
     fontWeight: '700',
   },
   emptyCard: {

@@ -1,7 +1,7 @@
 # Customer Mobile App (`/app`) Architecture & Invariants
 
 ## Key Invariants
-1. **App Identity**: Rebranded as **GetFood** (`com.abdullah958.getfood`) in `app.json`.
+1. **App Identity**: Rebranded as **GetFood** (`com.getfood.customer`) in `app.json`.
 2. **Guest Mode & Auth Gates**:
    - Users browse freely in guest mode.
    - Profile screen in guest mode displays a clean guest card with benefits and Sign In / Sign Up CTA.
