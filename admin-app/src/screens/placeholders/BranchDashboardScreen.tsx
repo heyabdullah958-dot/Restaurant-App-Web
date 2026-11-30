@@ -68,7 +68,7 @@ export const BranchDashboardScreen = ({ navigation }: any) => {
               }
             })
             .catch((err) => {
-              console.warn('Failed to fetch restaurant info:', err);
+              if (__DEV__) console.warn('Failed to fetch restaurant info:', err);
             })
         );
       }
@@ -90,7 +90,7 @@ export const BranchDashboardScreen = ({ navigation }: any) => {
           fetchRestaurantAnalytics(Number(restaurantId))
             .then((analyticsRes) => setRestaurantAnalytics(analyticsRes))
             .catch((err) => {
-              console.warn('Failed to fetch restaurant analytics:', err);
+              if (__DEV__) console.warn('Failed to fetch restaurant analytics:', err);
             })
         );
       }

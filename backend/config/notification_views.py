@@ -201,7 +201,13 @@ def send_out_for_delivery_push_notification(order):
 class SendNotificationView(APIView):
     permission_classes = [IsAdminUser]
 
+    def get_throttles(self):
+        from config.throttles import FCMBroadcastThrottle
+        return [FCMBroadcastThrottle()]
+
     def post(self, request):
+        from django.conf import settings as dj_settings
+        from config.throttles import trusted_client_ip
         from restaurants.models import Restaurant
         from users.models import User
 
@@ -294,7 +300,7 @@ class SendNotificationView(APIView):
                     'fcm_configured': fcm_configured,
                     'message_id': '',
                 },
-                ip_address=request.META.get('REMOTE_ADDR'),
+                ip_address=trusted_client_ip(request) or None,
             )
         except Exception as audit_err:
             logger.error(f"Failed to log notification creation: {audit_err}")
@@ -359,9 +365,9 @@ class SendNotificationView(APIView):
                 'recipient_count': recipient_count,
                 'fcm_configured': fcm_configured,
                 'title': title,
-                'delivery_mode': 'in_app_feed',
+                'message': 'Broadcast published to live in-app notification feed.',
                 'message_id': msg_id,
-                'warning': str(e),
+                **({'warning': str(e)} if dj_settings.DEBUG else {}),
             })
 
 
@@ -381,7 +387,7 @@ class PublicBroadcastListView(APIView):
                 model_name='Notification',
                 object_id=0,
             )
-            .order_by('-timestamp')[:10]
+            .order_by('-timestamp', '-id')[:10]
         )
         return Response({
             'success': True,
@@ -427,7 +433,7 @@ class NotificationHistoryView(APIView):
         logs_qs = AdminAuditLog.objects.filter(
             action='create',
             model_name='Notification'
-        ).select_related('user').order_by('-timestamp')
+        ).select_related('user').order_by('-timestamp', '-id')
 
         if broadcasts_only:
             logs_qs = logs_qs.filter(
@@ -435,6 +441,29 @@ class NotificationHistoryView(APIView):
             ).filter(
                 Q(changes__target__isnull=True) | ~Q(changes__target__startswith='order_')
             )
+
+        # Strict tenant/branch scoping for non-superuser managers
+        if not request.user.is_superuser:
+            from config.admin_utils import get_managed_branch, get_managed_restaurant
+            from orders.models import Order
+            managed_branch = get_managed_branch(request.user)
+            managed_restaurant = get_managed_restaurant(request.user) or (managed_branch.restaurant if managed_branch else None)
+            if not managed_restaurant:
+                return Response({'error': 'You do not have permission to view notification logs.'}, status=403)
+
+            tenant_q = (
+                Q(changes__target=str(managed_restaurant.id))
+                | Q(changes__topic=f"restaurant_{managed_restaurant.id}")
+            )
+            if not broadcasts_only:
+                allowed_orders = Order.objects.filter(branch=managed_branch) if managed_branch else Order.objects.filter(restaurant=managed_restaurant)
+                allowed_ids = list(allowed_orders.order_by('-id').values_list('id', flat=True)[:500])
+                allowed_str_ids = [str(oid) for oid in allowed_ids]
+                allowed_order_targets = [f"order_{oid}" for oid in allowed_ids]
+                if allowed_str_ids:
+                    tenant_q = tenant_q | Q(object_id__in=allowed_str_ids) | Q(changes__target__in=allowed_order_targets)
+
+            logs_qs = logs_qs.filter(tenant_q)
 
         total = logs_qs.count()
         logs = list(logs_qs[offset:offset + limit])

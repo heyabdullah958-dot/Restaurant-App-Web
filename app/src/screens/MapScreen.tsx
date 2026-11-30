@@ -1238,16 +1238,21 @@ export default function MapScreen({ navigation }: { navigation: any }) {
       ) : (
         <WebView
           ref={webViewRef}
-          originWhitelist={['*']}
+          originWhitelist={['https://*', 'about:blank']}
           source={webViewSource}
           javaScriptEnabled={true}
           domStorageEnabled={true}
+          allowFileAccess={false}
+          allowUniversalAccessFromFileURLs={false}
           androidLayerType="hardware"
-          mixedContentMode="compatibility"
+          mixedContentMode="never"
           scrollEnabled={false}
           bounces={false}
           scalesPageToFit={false}
           setSupportMultipleWindows={false}
+          onShouldStartLoadWithRequest={(req) =>
+            req.url === 'about:blank' || req.url.startsWith('https://getfood.pk')
+          }
           style={styles.map}
           containerStyle={styles.webViewContainer}
           onMessage={handleWebViewMessage}

@@ -3,11 +3,11 @@ import cloudinary
 import cloudinary.uploader
 import json
 
-# Configure Cloudinary
+# Configure Cloudinary strictly from environment variables (never hardcode secrets)
 cloudinary.config(
-    cloud_name="qodsfm34",
-    api_key="257245694152878",
-    api_secret="mplgXz5lD_EZokm_yEiAg3d3Xs0"
+    cloud_name=os.environ.get("CLOUDINARY_CLOUD_NAME", "qodsfm34"),
+    api_key=os.environ.get("CLOUDINARY_API_KEY", ""),
+    api_secret=os.environ.get("CLOUDINARY_API_SECRET", ""),
 )
 
 results = {

@@ -1,9 +1,14 @@
 # stripe removed — using COD + PayFast only
-# import stripe  ← uncomment if Stripe is re-enabled in the future
+try:
+    import stripe
+except ImportError:
+    stripe = None
+import html
 import logging
 import hashlib
+import re
 import urllib.parse
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from django.conf import settings
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
@@ -16,6 +21,22 @@ from .models import Payment
 from .serializers import PaymentSerializer
 
 logger = logging.getLogger(__name__)
+
+
+def _safe_landing_order_ids(request):
+    """Return HTML-escaped display ID and sanitized deep-link segment for payment landing pages."""
+    raw = str(request.GET.get('order_id', '') or '').strip()[:64]
+    safe_display = html.escape(raw, quote=True)
+    deep_link_id = urllib.parse.quote(re.sub(r'[^a-zA-Z0-9_-]', '', raw), safe='')
+    return safe_display, deep_link_id
+
+
+def _build_landing_response(html_content):
+    resp = HttpResponse(html_content, content_type='text/html; charset=utf-8')
+    resp['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+    resp['X-Content-Type-Options'] = 'nosniff'
+    resp['X-Frame-Options'] = 'DENY'
+    return resp
 
 # NOTE: Stripe disabled — no API key initialization needed
 
@@ -49,8 +70,21 @@ def check_order_ownership(order, request):
     """
     user = request.user
     if user and user.is_authenticated and not getattr(user, 'is_guest', False):
-        if user.is_superuser or user.is_staff:
+        if user.is_superuser:
             return True, None
+        if user.is_staff:
+            from config.admin_utils import get_managed_branch, get_managed_restaurant
+            mb = get_managed_branch(user)
+            mr = get_managed_restaurant(user)
+            if mb:
+                if order.branch_id == mb.id:
+                    return True, None
+                return False, "You do not have permission for another branch's order."
+            if mr:
+                if order.restaurant_id == mr.id:
+                    return True, None
+                return False, "You do not have permission for another restaurant's order."
+            return False, "You do not have management permission for this order."
         if order.user:
             if order.user == user:
                 return True, None
@@ -208,6 +242,9 @@ class StripeWebhookView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
+        if stripe is None:
+            return HttpResponse("Stripe integration is disabled.", status=503)
+
         payload = request.body
         sig_header = request.META.get('HTTP_STRIPE_SIGNATURE')
         endpoint_secret = getattr(settings, 'STRIPE_WEBHOOK_SECRET', None)
@@ -225,12 +262,15 @@ class StripeWebhookView(APIView):
                 event = json.loads(payload.decode('utf-8'))
                 logger.warning("Stripe webhook verification skipped — DEBUG mode only!")
             else:
-                # Production mein secret hona zaroori hai
+                # Fail closed in production when webhook secret is unconfigured
                 logger.error("STRIPE_WEBHOOK_SECRET not configured in production!")
-                return HttpResponse(status=400)
-        except ValueError as e:
+                return HttpResponse(status=503)
+        except ValueError:
             return HttpResponse(status=400)
-        except stripe.error.SignatureVerificationError as e:
+        except Exception as exc:
+            sig_err_cls = getattr(getattr(stripe, 'error', None), 'SignatureVerificationError', None)
+            if sig_err_cls and isinstance(exc, sig_err_cls):
+                return HttpResponse(status=400)
             return HttpResponse(status=400)
 
         event_type = event.get('type') if isinstance(event, dict) else event.type
@@ -329,7 +369,7 @@ class StripeSuccessLandingView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
-        order_id = request.GET.get('order_id', '')
+        order_id, deep_link_id = _safe_landing_order_ids(request)
         # Security Hardening: Payment completion and order state transitions strictly handled via webhook callback.
         # Landing view purely displays status page without mutating database state.
 
@@ -410,12 +450,12 @@ class StripeSuccessLandingView(APIView):
                 <div class="icon">✓</div>
                 <h1>Payment Successful!</h1>
                 <p>Your card payment was processed securely. Order #{order_id} is now confirmed and sent to the kitchen.</p>
-                <a href="foodsphere://order/{order_id}" class="btn">Back to App</a>
+                <a href="foodsphere://order/{deep_link_id}" class="btn">Back to App</a>
             </div>
         </body>
         </html>
         """
-        return HttpResponse(html_content, content_type='text/html')
+        return _build_landing_response(html_content)
 
 
 class StripeCancelLandingView(APIView):
@@ -426,7 +466,7 @@ class StripeCancelLandingView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
-        order_id = request.GET.get('order_id', '')
+        order_id, _ = _safe_landing_order_ids(request)
         html_content = f"""
         <!DOCTYPE html>
         <html>
@@ -509,7 +549,7 @@ class StripeCancelLandingView(APIView):
         </body>
         </html>
         """
-        return HttpResponse(html_content, content_type='text/html')
+        return _build_landing_response(html_content)
 
 
 class CreatePayFastPaymentView(APIView):
@@ -621,12 +661,19 @@ class PayFastITNView(APIView):
     ]
 
     def post(self, request):
-        # IP verification (only check in production/non-DEBUG mode)
+        is_sandbox = getattr(settings, 'PAYFAST_IS_SANDBOX', True)
+        merchant_id = str(getattr(settings, 'PAYFAST_MERCHANT_ID', '') or '').strip()
+        passphrase = str(getattr(settings, 'PAYFAST_PASSPHRASE', '') or '').strip()
+
+        # Fail closed in production when PayFast live credentials are missing or sandbox is enabled
+        if not settings.DEBUG and (is_sandbox or not merchant_id or merchant_id == '10000100' or not passphrase):
+            logger.error("PayFast ITN rejected: live PayFast credentials are not configured in production.")
+            return HttpResponse("PayFast live credentials not configured.", status=503)
+
+        # Trusted rightmost proxy IP verification in production
         if not settings.DEBUG:
-            client_ip = request.META.get('HTTP_X_FORWARDED_FOR', request.META.get('REMOTE_ADDR', ''))
-            # Get the first IP in case of proxy headers
-            client_ip = client_ip.split(',')[0].strip()
-            
+            from config.throttles import trusted_client_ip
+            client_ip = trusted_client_ip(request)
             if client_ip not in self.PAYFAST_IPS:
                 logger.warning(f"PayFast ITN from unauthorized IP: {client_ip}")
                 return HttpResponse(status=403)
@@ -638,14 +685,20 @@ class PayFastITNView(APIView):
             logger.error("PayFast ITN request received without a signature.")
             return HttpResponse(status=400)
 
+        if not passphrase and not settings.DEBUG:
+            return HttpResponse(status=503)
+
+        # Verify merchant_id when configured
+        itn_merchant_id = str(post_data.get('merchant_id', '') or '').strip()
+        if merchant_id and itn_merchant_id and itn_merchant_id != merchant_id:
+            logger.warning(f"PayFast ITN merchant_id mismatch: {itn_merchant_id}")
+            return HttpResponse(status=400)
+
         # Re-compute signature to verify integrity
-        signature_computed = generate_payfast_signature(post_data, settings.PAYFAST_PASSPHRASE)
+        signature_computed = generate_payfast_signature(post_data, passphrase)
 
         if signature_received != signature_computed:
-            logger.error(
-                f"PayFast ITN signature mismatch. "
-                f"Received: {signature_received}, Computed: {signature_computed}"
-            )
+            logger.error("PayFast ITN signature mismatch.")
             return HttpResponse(status=400)
 
         # Process the transaction
@@ -654,20 +707,35 @@ class PayFastITNView(APIView):
         pf_payment_id = post_data.get('pf_payment_id')
 
         try:
-            payment = Payment.objects.get(pk=payment_id)
-            payment.gateway_response = post_data
-            payment.transaction_id = pf_payment_id
+            payment = Payment.objects.select_related('order').get(pk=payment_id)
+            order = payment.order
 
             if payment_status == 'COMPLETE':
+                raw_amount_gross = post_data.get('amount_gross')
+                try:
+                    amount_gross = Decimal(str(raw_amount_gross))
+                except (InvalidOperation, TypeError, ValueError):
+                    logger.warning(f"PayFast ITN invalid amount_gross for Payment #{payment_id}")
+                    return HttpResponse(status=400)
+
+                if amount_gross != Decimal(str(order.total)):
+                    logger.warning(
+                        f"PayFast ITN amount_gross mismatch for Order #{order.id}: "
+                        f"received {amount_gross}, expected {order.total}"
+                    )
+                    return HttpResponse(status=400)
+
+                payment.gateway_response = post_data
+                payment.transaction_id = pf_payment_id
                 payment.status = 'completed'
                 payment.save()
-                # Transition order status to received
-                order = payment.order
                 if order.status == 'pending':
                     order.status = 'received'
                     order.save()
                 logger.info(f"PayFast Payment #{payment_id} successfully completed.")
             else:
+                payment.gateway_response = post_data
+                payment.transaction_id = pf_payment_id
                 payment.status = 'failed'
                 payment.save()
                 logger.warning(f"PayFast Payment #{payment_id} returned status: {payment_status}")
@@ -690,7 +758,7 @@ class PayFastSuccessLandingView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
-        order_id = request.GET.get('order_id', '')
+        order_id, deep_link_id = _safe_landing_order_ids(request)
         # Security Hardening: Payment completion and order state transitions strictly handled via webhook callback.
         # Landing view purely displays status page without mutating database state.
 
@@ -771,12 +839,12 @@ class PayFastSuccessLandingView(APIView):
                 <div class="icon">✓</div>
                 <h1>Payment Successful!</h1>
                 <p>Thank you for your payment. Your order #{order_id} has been confirmed and is being processed by the kitchen.</p>
-                <a href="foodsphere://order/{order_id}" class="btn">Back to App</a>
+                <a href="foodsphere://order/{deep_link_id}" class="btn">Back to App</a>
             </div>
         </body>
         </html>
         """
-        return HttpResponse(html_content, content_type='text/html')
+        return _build_landing_response(html_content)
 
 
 class PayFastCancelLandingView(APIView):
@@ -787,7 +855,7 @@ class PayFastCancelLandingView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
-        order_id = request.GET.get('order_id', '')
+        order_id, _ = _safe_landing_order_ids(request)
         html_content = f"""
         <!DOCTYPE html>
         <html>
@@ -870,4 +938,4 @@ class PayFastCancelLandingView(APIView):
         </body>
         </html>
         """
-        return HttpResponse(html_content, content_type='text/html')
+        return _build_landing_response(html_content)

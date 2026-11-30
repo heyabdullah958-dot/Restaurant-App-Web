@@ -16,6 +16,13 @@
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#039;');
   }
+  function safeImageUrl(url) {
+    if (!url || typeof url !== 'string') return '';
+    const trimmed = url.trim();
+    if (/^(https?:\/\/|\.\/|\/|images\/)/i.test(trimmed)) return escapeHtml(trimmed);
+    return '';
+  }
+
 
 
   const DELIVERY_FEE = 150;
@@ -220,7 +227,7 @@
 
     banner.innerHTML = `
       <span style="font-size:16px;">🔥</span>
-      <span>Active Order <strong style="color:#F59E0B;">${activeOrder.displayOrderId}</strong>: <span style="text-decoration:underline;">${statusText}</span></span>
+      <span>Active Order <strong style="color:#F59E0B;">${escapeHtml(activeOrder.displayOrderId)}</strong>: <span style="text-decoration:underline;">${escapeHtml(statusText)}</span></span>
       <span style="background:rgba(200,30,30,0.85); padding:3px 10px; border-radius:12px; font-size:11.5px; font-weight:700;">Track →</span>
       <button type="button" aria-label="Dismiss order banner" style="background:none; border:none; color:#ffffff; font-size:18px; font-weight:bold; cursor:pointer; padding:0 0 0 6px; line-height:1; opacity:0.85;" onclick="event.stopPropagation(); window.CartDrawer && window.CartDrawer.clearActiveGuestOrder ? window.CartDrawer.clearActiveGuestOrder() : this.parentElement.remove();">&times;</button>
     `;
@@ -547,7 +554,7 @@
 
       itemsHtml += cartState.items.map((item, idx) => `
         <div class="cd-item-card">
-          <img src="${item.image || findProductImage(item.name)}" alt="${item.name}" class="cd-item-img" onerror="this.onerror=null; this.src='./images/tandoori_stop_logo.png';" />
+          <img src="${safeImageUrl(item.image || findProductImage(item.name))}" alt="${escapeHtml(item.name)}" class="cd-item-img" onerror="this.onerror=null; this.src='./images/tandoori_stop_logo.png';" />
           <div class="cd-item-info">
             <div class="cd-item-name">${escapeHtml(item.name)}</div>
             <div class="cd-item-price">Rs. ${(item.price * item.qty).toLocaleString()}</div>
@@ -590,8 +597,8 @@
     else if (cartState.activeStep === 2) {
       const branches = BRAND_BRANCHES['tandooristoppk'];
       const branchOptions = branches.map(b => `
-        <option value="${b.name}" ${cartState.selectedBranch === b.name ? 'selected' : ''}>
-          ${b.name} (${b.phone})
+        <option value="${escapeHtml(b.name)}" ${cartState.selectedBranch === b.name ? 'selected' : ''}>
+          ${escapeHtml(b.name)} (${escapeHtml(b.phone)})
         </option>
       `).join('');
 
@@ -622,7 +629,7 @@
           ${!isPickup ? `
             <div class="cd-form-group">
               <label class="cd-form-label">Full Delivery Address *</label>
-              <textarea id="cd-input-address" class="cd-form-textarea" rows="2" placeholder="House/Flat #, Street #, Sector / Landmark" required>${cartState.customerAddress || ''}</textarea>
+              <textarea id="cd-input-address" class="cd-form-textarea" rows="2" placeholder="House/Flat #, Street #, Sector / Landmark" required>${escapeHtml(cartState.customerAddress || '')}</textarea>
             </div>
           ` : `
             <div class="cd-form-group" style="background:#FAF8F5; border:1px solid #E5E7EB; border-radius:10px; padding:12px;">
@@ -677,7 +684,7 @@
           <h3 style="font-family:'Barlow Condensed', sans-serif; font-size:24px; font-weight:800; margin-bottom:4px; color:#111827; text-transform:uppercase;">Order Received!</h3>
           <p style="font-size:13.5px; color:#4B5563;">Your order has been sent to our live tandoor kitchen.</p>
 
-          <div style="font-family:'Barlow Condensed', sans-serif; color:#C81E1E; font-weight:800; font-size:22px; margin:14px 0; letter-spacing:0.04em;">${displayId}</div>
+          <div style="font-family:'Barlow Condensed', sans-serif; color:#C81E1E; font-weight:800; font-size:22px; margin:14px 0; letter-spacing:0.04em;">${escapeHtml(displayId)}</div>
 
           <div style="text-align:left; margin-bottom:20px; background:#FAF8F5; border:1px solid #E5E7EB; border-radius:12px; padding:14px;">
             <div class="cd-summary-row">
@@ -690,7 +697,7 @@
             </div>
             <div class="cd-summary-row">
               <span>Current Status:</span>
-              <span style="color:#C81E1E; font-weight:800;">${statusLabel}</span>
+              <span style="color:#C81E1E; font-weight:800;">${escapeHtml(statusLabel)}</span>
             </div>
           </div>
 

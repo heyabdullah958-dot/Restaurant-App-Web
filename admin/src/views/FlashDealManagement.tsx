@@ -65,7 +65,7 @@ export const FlashDealManagement: React.FC = () => {
     min_subtotal: '0',
     restaurant: null as number | null,
     branch: null as number | null,
-    order_mode: 'ALL' as 'ALL' | 'DELIVERY' | 'DINE_IN',
+    order_mode: 'ALL' as 'ALL' | 'DELIVERY' | 'PICKUP' | 'DINE_IN',
     item_scope_type: 'ENTIRE_MENU' as 'ENTIRE_MENU' | 'CATEGORY' | 'SPECIFIC_ITEMS',
     categories: [] as number[],
     menu_items: [] as number[],
@@ -194,7 +194,7 @@ export const FlashDealManagement: React.FC = () => {
       min_subtotal: deal.min_subtotal ? String(deal.min_subtotal) : '0',
       restaurant: deal.restaurant || null,
       branch: deal.branch || null,
-      order_mode: deal.order_mode || 'ALL',
+      order_mode: (deal.order_mode === 'TAKEAWAY' ? 'PICKUP' : deal.order_mode) || 'ALL',
       item_scope_type: deal.item_scope_type || 'ENTIRE_MENU',
       categories: deal.categories || [],
       menu_items: deal.menu_items || [],
@@ -397,7 +397,11 @@ export const FlashDealManagement: React.FC = () => {
                       </span>
                       {deal.order_mode && deal.order_mode !== 'ALL' && (
                         <span className="text-[11px] font-semibold bg-purple-500/10 text-purple-400 px-2 py-0.5 rounded border border-purple-500/20">
-                          {deal.order_mode === 'DINE_IN' ? '🍽️ Dine-In Only' : '🛵 Delivery Only'}
+                          {deal.order_mode === 'DINE_IN'
+                            ? '🍽️ Dine-In Only'
+                            : deal.order_mode === 'PICKUP' || deal.order_mode === 'TAKEAWAY'
+                            ? '🛍️ Pickup / Takeaway Only'
+                            : '🛵 Delivery Only'}
                         </span>
                       )}
                     </div>
@@ -573,10 +577,11 @@ export const FlashDealManagement: React.FC = () => {
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-400 mb-1">Order Fulfillment Mode</label>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {[
                       { key: 'ALL', label: 'All Orders' },
                       { key: 'DELIVERY', label: '🛵 Delivery Only' },
+                      { key: 'PICKUP', label: '🛍️ Pickup / Takeaway Only' },
                       { key: 'DINE_IN', label: '🍽️ Dine-In Only' },
                     ].map(mode => (
                       <button

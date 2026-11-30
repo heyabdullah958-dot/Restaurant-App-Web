@@ -16,6 +16,8 @@ interface SentNotification {
   body: string;
   sentAt: string;
   status: 'success' | 'error';
+  recipientCount?: number;
+  deliveryMode?: string;
 }
 
 export const NotificationCenter: React.FC = () => {
@@ -56,20 +58,33 @@ export const NotificationCenter: React.FC = () => {
         target: form.target,
       });
 
-      if (result.status === 'not_configured') {
-        setFcmNote('FCM_SERVER_KEY not configured on Render yet — notification queued locally.');
-        showToast('FCM not configured — add FCM_SERVER_KEY to Render env', 'info');
+      const targetDisplay = result.target_label || getTargetLabel();
+      const recipientCount = typeof result.recipient_count === 'number' ? result.recipient_count : undefined;
+      const countText = recipientCount !== undefined
+        ? ` (${recipientCount} recipient${recipientCount === 1 ? '' : 's'})`
+        : '';
+
+      if (result.delivery_mode === 'in_app_feed') {
+        const noteText = result.warning
+          ? `Delivered to in-app feed for ${targetDisplay}${countText}. Note: ${result.warning}`
+          : result.message
+          ? `${result.message} Delivered to in-app feed for ${targetDisplay}${countText}.`
+          : `Published to in-app notification feed for ${targetDisplay}${countText}.`;
+        setFcmNote(noteText);
+        showToast(`Published to ${targetDisplay}${countText} (In-App Feed)`, 'info');
       } else {
-        showToast(`Notification sent to ${getTargetLabel()} ✅`, 'success');
+        showToast(`Notification sent to ${targetDisplay}${countText} ✅`, 'success');
       }
 
       const newNotif: SentNotification = {
         id: Date.now(),
-        target: getTargetLabel(),
+        target: targetDisplay,
         title: form.title,
         body: form.body,
         sentAt: new Date().toLocaleTimeString(),
-        status: result.status === 'not_configured' ? 'error' : 'success',
+        status: 'success',
+        recipientCount,
+        deliveryMode: result.delivery_mode,
       };
       setHistory(prev => [newNotif, ...prev].slice(0, 20));
 
@@ -259,9 +274,19 @@ export const NotificationCenter: React.FC = () => {
                       }
                     </div>
                     <p className="text-xs text-slate-500 truncate">{n.body}</p>
-                    <div className="flex items-center justify-between mt-2">
-                      <span className="text-[10px] text-slate-600">→ {n.target}</span>
-                      <span className="text-[10px] text-slate-600">{n.sentAt}</span>
+                    <div className="flex items-center justify-between mt-2 gap-2">
+                      <span className="text-[10px] text-slate-500 truncate">
+                        → {n.target}
+                        {typeof n.recipientCount === 'number'
+                          ? ` · ${n.recipientCount} recipient${n.recipientCount === 1 ? '' : 's'}`
+                          : ''}
+                        {n.deliveryMode === 'in_app_feed'
+                          ? ' · In-App Feed'
+                          : n.deliveryMode === 'fcm_and_in_app'
+                          ? ' · FCM + In-App'
+                          : ''}
+                      </span>
+                      <span className="text-[10px] text-slate-600 flex-shrink-0">{n.sentAt}</span>
                     </div>
                   </div>
                 ))}

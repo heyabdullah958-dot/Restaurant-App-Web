@@ -40,18 +40,9 @@
 
 ## 🔑 3. Demo Login Credentials
 
-- **Super-Admin**:
-  - **Username**: `admin`
-  - **Password**: `admin123`
-- **Branch Managers** (Scoped access):
-  - Tandoori Stop Johar Town: `manager_tandooristoppk_johar_town` | `managerpassword123`
-  - Tandoori Stop Lake City: `manager_tandooristoppk_lake_city` | `managerpassword123`
-  - Tandoori Stop Mozang Chungi: `manager_tandooristoppk_mozang_chungi` | `managerpassword123`
-  - Tandoori Stop Baghbanpura: `manager_tandooristoppk_baghbanpura` | `managerpassword123`
-  - Jushh DHA Phase 1: `manager_jushhpk_dha_phase_1` | `managerpassword123`
-  - Jushh Johar Town: `manager_jushhpk_johar_town` | `managerpassword123`
-  - Jushh Lake City: `manager_jushhpk_lake_city` | `managerpassword123`
-  - GetAFomo Gulberg III: `manager_getafomo_gulberg_iii` | `managerpassword123`
+- Credentials were moved out of version-controlled docs. Manage live accounts via Django Admin or private secrets (`CREDENTIALS.md`, gitignored).
+- Super-Admin username: `admin` (`<REDACTED_ROTATED_CREDENTIAL>`)
+- Branch Managers: `manager_<brand>_<branch>` (`<REDACTED_ROTATED_CREDENTIAL>`)
 
 ---
 

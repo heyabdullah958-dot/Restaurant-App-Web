@@ -1,5 +1,20 @@
 from rest_framework.throttling import AnonRateThrottle, UserRateThrottle
 
+
+def trusted_client_ip(request) -> str:
+    """
+    Extract the trusted client IP behind a single reverse proxy (Heroku Router).
+    Heroku appends the connecting client IP to the rightmost position of
+    X-Forwarded-For, whereas leftmost entries are trivially client-spoofable.
+    """
+    xff = (request.META.get('HTTP_X_FORWARDED_FOR') or '').strip()
+    if xff:
+        parts = [part.strip() for part in xff.split(',') if part.strip()]
+        if parts:
+            return parts[-1]
+    return (request.META.get('REMOTE_ADDR') or '').strip()
+
+
 class GuestAuthThrottle(AnonRateThrottle):
     """
     Relaxed throttle for guest account creation to support mobile app usage and testing.
@@ -7,6 +22,7 @@ class GuestAuthThrottle(AnonRateThrottle):
     """
     scope = 'guest_auth'
     rate = '300/hour'
+
 
 class OrderCreateThrottle(UserRateThrottle):
     """
@@ -43,6 +59,22 @@ class PasswordResetRateThrottle(AnonRateThrottle):
     rate = '10/hour'
 
 
+class PasswordResetConfirmThrottle(AnonRateThrottle):
+    """
+    Protects password reset confirmation against automated token guessing.
+    """
+    scope = 'password_reset_confirm'
+    rate = '10/hour'
+
+
+class LoginRateThrottle(AnonRateThrottle):
+    """
+    Protects credential login against automated password brute-forcing and credential stuffing.
+    """
+    scope = 'auth_login'
+    rate = '10/minute'
+
+
 class GoogleAuthThrottle(AnonRateThrottle):
     """
     Protects server-side Google ID token verification against automated spam.
@@ -51,3 +83,10 @@ class GoogleAuthThrottle(AnonRateThrottle):
     scope = 'google_auth'
     rate = '60/hour'
 
+
+class FCMBroadcastThrottle(UserRateThrottle):
+    """
+    Limits push notification broadcast dispatches to prevent spam or quota exhaustion.
+    """
+    scope = 'fcm_broadcast'
+    rate = '15/hour'

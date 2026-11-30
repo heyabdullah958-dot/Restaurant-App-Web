@@ -20,7 +20,10 @@ def test_manager_workflow():
     print("--- [3] BRANCH MANAGER WORKFLOW & CONTENT MANAGEMENT ---")
     
     # 1. Login
-    token = login("manager_seenbanao", "seenbanao@2025")
+    token = login(
+        os.environ.get("E2E_MANAGER_USERNAME", "manager_seenbanao"),
+        os.environ.get("E2E_MANAGER_PASSWORD", ""),
+    )
     if not token:
         print("ERROR: Failed to authenticate as SeenBanao manager.")
         return

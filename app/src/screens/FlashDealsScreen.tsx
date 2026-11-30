@@ -380,7 +380,7 @@ export default function FlashDealsScreen() {
         const res = await api.get('/promotions/flash-deals/');
         raw = extractDealsList(res);
       } catch (err) {
-        console.log('Error fetching from /promotions/flash-deals/:', err);
+        if (__DEV__) console.log('Error fetching from /promotions/flash-deals/:', err);
       }
 
       if (raw.length === 0) {
@@ -395,13 +395,13 @@ export default function FlashDealsScreen() {
             return parseDateSafe(d.start_time) <= now && parseDateSafe(d.end_time) >= now;
           });
         } catch (errFallback) {
-          console.log('Error fetching fallback /flash-deals/:', errFallback);
+          if (__DEV__) console.log('Error fetching fallback /flash-deals/:', errFallback);
         }
       }
 
       setDeals(raw);
     } catch (e) {
-      console.warn('Failed to fetch flash deals:', e);
+      if (__DEV__) console.warn('Failed to fetch flash deals:', e);
     } finally {
       setLoading(false);
       setRefreshing(false);

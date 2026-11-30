@@ -37,15 +37,23 @@ SECRET_KEY = _secret_key
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = str(config('DEBUG', default=False)).strip().lower() in ('true', '1', 't', 'y', 'yes')
 
-ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='*').split(',')
+import sys as _sys
+_raw_hosts = config('ALLOWED_HOSTS', default='')
+if _raw_hosts.strip() and _raw_hosts.strip() != '*':
+    ALLOWED_HOSTS = [h.strip() for h in _raw_hosts.split(',') if h.strip()]
+elif DEBUG:
+    ALLOWED_HOSTS = ['localhost', '127.0.0.1', '10.0.2.2', 'testserver', '.getfoodpk.com', 'getfoodpk-fd9b20442fcf.herokuapp.com']
+else:
+    ALLOWED_HOSTS = [
+        'getfoodpk-fd9b20442fcf.herokuapp.com',
+        '.getfoodpk.com',
+        'getfoodpk.com',
+        'localhost',
+        '127.0.0.1',
+    ]
 
-if not DEBUG and ALLOWED_HOSTS == ['*']:
-    import warnings
-    warnings.warn(
-        "SECURITY WARNING: ALLOWED_HOSTS is set to '*' in production! "
-        "Set it to your actual domain in environment variables.",
-        stacklevel=2
-    )
+if 'test' in _sys.argv and 'testserver' not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append('testserver')
 
 # Application definition
 
@@ -272,12 +280,13 @@ else:
 # Django REST Framework Settings
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'config.jwt_auth.HardenedJWTAuthentication',
     ],
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticatedOrReadOnly',
     ],
     'EXCEPTION_HANDLER': 'config.exceptions.custom_exception_handler',
+    'NUM_PROXIES': 1,
     'DEFAULT_THROTTLE_CLASSES': [
         'rest_framework.throttling.AnonRateThrottle',
         'rest_framework.throttling.UserRateThrottle',
@@ -286,6 +295,9 @@ REST_FRAMEWORK = {
         'anon': '500/hour',
         'user': '2000/hour',
         'order_create': '200/hour',
+        'auth_login': '10/minute',
+        'password_reset_confirm': '10/hour',
+        'fcm_broadcast': '15/hour',
     },
     'DEFAULT_PAGINATION_CLASS': 'config.pagination.StandardResultsPagination',
     'PAGE_SIZE': 20,
@@ -312,6 +324,43 @@ SIMPLE_JWT = {
 CORS_ALLOW_ALL_ORIGINS = False
 
 CORS_ALLOWED_ORIGINS = [
+    # Production Web Admin HQ & Portal Domains
+    'https://admin.getfoodpk.com',
+    'https://getfoodpk.com',
+    'https://www.getfoodpk.com',
+    'https://foodsphere-admin.pages.dev',
+    'https://foodsphere-admin-a3f.pages.dev',
+    'https://admin-orpin-psi.vercel.app',
+    'https://foodsphere-admin.vercel.app',
+    'https://getfood-app.pages.dev',
+    # All 7 Brand Storefront Domains (Custom Domains + Cloudflare Pages Origins)
+    'https://blue.getfoodpk.com',
+    'https://jushh.getfoodpk.com',
+    'https://tandooristop.getfoodpk.com',
+    'https://fomo.getfoodpk.com',
+    'https://getafomo.getfoodpk.com',
+    'https://seenbanao.getfoodpk.com',
+    'https://sandmelts.getfoodpk.com',
+    'https://birdmanfoodspk.getfoodpk.com',
+    'https://dineatblue-foodsphere-aaw.pages.dev',
+    'https://jushhpk-foodsphere-52q.pages.dev',
+    'https://tandooristoppk-foodsphere-8xd.pages.dev',
+    'https://getafomo-foodsphere-4m9.pages.dev',
+    'https://seenbanao-foodsphere.pages.dev',
+    'https://dineatblue-foodsphere.pages.dev',
+    'https://jushhpk-foodsphere.pages.dev',
+    'https://tandooristoppk-foodsphere.pages.dev',
+    'https://sandmelts-foodsphere.pages.dev',
+    'https://birdmanfoodspk-foodsphere.pages.dev',
+    'https://getafomo-foodsphere.pages.dev',
+    'https://seenbanao.pages.dev',
+    'https://dineatblue.pages.dev',
+    'https://jushhpk.pages.dev',
+    'https://tandooristoppk.pages.dev',
+    'https://sandmelts.pages.dev',
+    'https://birdmanfoodspk.pages.dev',
+    'https://getafomo.pages.dev',
+] + ([
     'http://localhost:3000',
     'http://localhost:5173',
     'http://localhost:8081',
@@ -323,41 +372,24 @@ CORS_ALLOWED_ORIGINS = [
     'http://10.0.2.2:8000',
     'http://10.0.2.2:8081',
     'http://10.0.2.2:8082',
-    'https://foodsphere-admin.pages.dev',
-    'https://admin-orpin-psi.vercel.app',
-    'https://foodsphere-admin.vercel.app',
-    'https://getfood-app.pages.dev',
-    'https://seenbanao-foodsphere.pages.dev',
-    'https://dineatblue-foodsphere.pages.dev',
-    'https://jushhpk-foodsphere.pages.dev',
-    'https://tandooristoppk-foodsphere.pages.dev',
-    'https://sandmelts-foodsphere.pages.dev',
-    'https://birdmanfoodspk-foodsphere.pages.dev',
-    'https://getafomo-foodsphere.pages.dev',
-    'https://blue.getfoodpk.com',
-    'https://jushh.getfoodpk.com',
-    'https://tandooristop.getfoodpk.com',
-    'https://admin.getfoodpk.com',
-    'https://getfoodpk.com',
-    'https://www.getfoodpk.com',
-]
+] if DEBUG else [])
 
 CORS_ALLOWED_ORIGIN_REGEXES = [
+    r"^https://([a-zA-Z0-9-]+\.)?getfoodpk\.com$",
+] + ([
     r"^http://localhost(:\d+)?$",
     r"^http://127\.0\.0\.1(:\d+)?$",
     r"^http://10\.0\.2\.2(:\d+)?$",
     r"^http://192\.168\.\d+\.\d+(:\d+)?$",
     r"^http://10\.\d+\.\d+\.\d+(:\d+)?$",
     r"^http://172\.(1[6-9]|2[0-9]|3[0-1])\.\d+\.\d+(:\d+)?$",
-    r"^https://[a-zA-Z0-9_-]+-foodsphere\.pages\.dev$",
-    r"^https://.*\.getfoodpk\.com$",
-    r"^https://getfoodpk\.com$",
-]
+] if DEBUG else [])
 
 CSRF_TRUSTED_ORIGINS = [
     'https://*.getfoodpk.com',
     'https://getfoodpk.com',
     'https://www.getfoodpk.com',
+    'https://admin.getfoodpk.com',
     'https://foodsphere-admin.pages.dev',
     'https://admin-orpin-psi.vercel.app',
     'https://foodsphere-admin.vercel.app',
@@ -563,11 +595,12 @@ LOGGING = {
 # ─────────────────────────────────────────────────────────
 
 # PayFast — Local Pakistani payment gateway
-# Sandbox default credentials (replace with live keys in Render env vars)
-PAYFAST_MERCHANT_ID = config('PAYFAST_MERCHANT_ID', default='10000100')      # Sandbox merchant ID
-PAYFAST_MERCHANT_KEY = config('PAYFAST_MERCHANT_KEY', default='46f0z58cltpa2') # Sandbox merchant key
-PAYFAST_PASSPHRASE = config('PAYFAST_PASSPHRASE', default='jt776ha7zb0b7')   # Sandbox passphrase
-PAYFAST_IS_SANDBOX = config('PAYFAST_IS_SANDBOX', cast=bool, default=True)
+# Fail-closed in production: sandbox defaults apply only when DEBUG=True.
+PAYFAST_IS_SANDBOX = config('PAYFAST_IS_SANDBOX', cast=bool, default=DEBUG)
+PAYFAST_SANDBOX = PAYFAST_IS_SANDBOX
+PAYFAST_MERCHANT_ID = config('PAYFAST_MERCHANT_ID', default=('10000100' if DEBUG else ''))
+PAYFAST_MERCHANT_KEY = config('PAYFAST_MERCHANT_KEY', default=('46f0z58cltpa2' if DEBUG else ''))
+PAYFAST_PASSPHRASE = config('PAYFAST_PASSPHRASE', default='')
 PAYFAST_HOST = 'sandbox.payfast.co.za' if PAYFAST_IS_SANDBOX else 'www.payfast.co.za'
 
 # ─────────────────────────────────────────────────────────

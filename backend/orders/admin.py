@@ -2,9 +2,20 @@ from django.contrib import admin
 from django.utils.safestring import mark_safe
 import urllib.parse
 from .models import Order, OrderItem, CashSettlementLog
-from config.admin_utils import get_managed_restaurant
+from config.admin_utils import get_managed_restaurant, get_managed_branch
 from import_export import resources
 from import_export.admin import ExportMixin
+
+
+def _sanitize_csv_value(value):
+    """Neutralize spreadsheet formula triggers (=, +, -, @, tab, CR) on CSV export."""
+    if value is None:
+        return ''
+    text = str(value)
+    stripped = text.lstrip()
+    if stripped and stripped[0] in ('=', '+', '-', '@', '\t', '\r'):
+        return "'" + text
+    return text
 
 
 class OrderResource(resources.ModelResource):
@@ -17,6 +28,15 @@ class OrderResource(resources.ModelResource):
             'total', 'delivery_address', 'created_at'
         )
         export_order = fields
+
+    def dehydrate_guest_name(self, order):
+        return _sanitize_csv_value(order.guest_name)
+
+    def dehydrate_guest_phone(self, order):
+        return _sanitize_csv_value(order.guest_phone)
+
+    def dehydrate_delivery_address(self, order):
+        return _sanitize_csv_value(order.delivery_address)
 
 
 class OrderItemInline(admin.StackedInline):
@@ -135,6 +155,9 @@ class OrderAdmin(ExportMixin, admin.ModelAdmin):
         qs = super().get_queryset(request)
         if request.user.is_superuser:
             return qs
+        managed_branch = get_managed_branch(request.user)
+        if managed_branch:
+            return qs.filter(branch=managed_branch)
         managed_restaurant = get_managed_restaurant(request.user)
         if managed_restaurant:
             return qs.filter(restaurant=managed_restaurant)
@@ -177,4 +200,25 @@ class CashSettlementLogAdmin(admin.ModelAdmin):
     list_filter = ('branch', 'created_at')
     search_fields = ('rider__name', 'notes')
     readonly_fields = ('created_at',)
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+        if request.user.is_superuser:
+            return qs
+        managed_branch = get_managed_branch(request.user)
+        if managed_branch:
+            return qs.filter(branch=managed_branch)
+        managed_restaurant = get_managed_restaurant(request.user)
+        if managed_restaurant:
+            return qs.filter(branch__restaurant=managed_restaurant)
+        return qs.none()
+
+    def has_add_permission(self, request):
+        return request.user.is_superuser
+
+    def has_change_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    def has_delete_permission(self, request, obj=None):
+        return request.user.is_superuser
 

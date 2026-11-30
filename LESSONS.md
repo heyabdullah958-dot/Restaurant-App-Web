@@ -2,6 +2,65 @@
 
 > Generalized engineering takeaways, multi-tenant patterns, and invariants learned from debugging across backend, admin, mobile, and web applications.
 
+## Lesson 28 — Late-2026 Full-Stack Security Hardening: Proxy-Hop Throttling, Public Serializer Token Redaction, Dual-Layer JWT Revocation & Non-Destructive Admin Seeding — 2026-11-30
+1. **Unauthenticated `/track/` Endpoints Must Redact Their Own Secret Tokens**: Returning `tracking_token` (or rider phone/PII) inside a public `AllowAny` tracking serializer defeats `?token=` capability security and lets anonymous callers chain into payment/order IDOR checks. Use optional JWT authentication (`OptionalHardenedJWTAuthentication`), preserve full fields only for verified owners/matching-branch managers/matching `?token=` holders, and explicitly set `tracking_token = None` and `rider = None` for unauthorized callers.
+2. **Leftmost `X-Forwarded-For` Spoofing Breaks Rate Limits Behind Reverse Proxies**: Reading `X-Forwarded-For.split(',')[0]` lets any attacker rotate `10.0.0.X, <real_ip>` to bypass DRF throttles. Configure `'NUM_PROXIES': 1` on `REST_FRAMEWORK` for Heroku and extract the rightmost trusted client hop (`parts[-1]`) in custom throttles and `AuditLogMiddleware`.
+3. **Require Dual-Layer JWT Revocation (`OutstandingToken` Blacklist + `pwd_ts` vs `password_changed_at`)**: Blacklisting only refresh tokens leaves already-minted 30-minute access tokens valid after a password change/reset or account deactivation. Stamp a microsecond `pwd_ts` claim on every access/refresh token (`stamp_token_claims`), validate `is_active` and `pwd_ts >= password_changed_at` inside a custom `JWTAuthentication` class (`HardenedJWTAuthentication`), and revoke all outstanding tokens (`revoke_all_user_tokens`) on every password reset/change.
+4. **Separate Bound Staff Tenants (`ManagerProfile`) From Unassigned `is_staff` Accounts — and Keep Management Seeders Idempotent**: Tightening viewsets with `user.is_staff and managed_restaurant is not None` breaks legitimate `ManagerProfile`-bound test/API accounts where `is_staff=False`; check `managed_restaurant is not None` instead while still failing closed (`403`) when `managed_restaurant is None`. Never overwrite existing superuser or manager passwords inside `Procfile`-invoked management commands (`create_admin`, `create_restaurant_managers`).
+5. **Cloudflare Pages Uses `_headers` + Client Escaping, Not Server Templates, and Mobile Tokens Need Seamless `SecureStore` Migration**: Deploy CSP/HSTS/XFO via `_headers` inside `admin/public/` and every `websites/<brand>/` directory, sanitize CSV cells against formula prefixes (`=`, `+`, `-`, `@`) and HTML-escape dynamic cart/receipt strings (`opener = null`, zero inline `<script>`), and migrate React Native JWTs cleanly from `AsyncStorage` to `expo-secure-store` on read while explicitly clearing Axios default `Authorization` headers on logout.
+- **Applies to**: `backend/config/jwt_auth.py`, `backend/config/throttles.py`, `backend/orders/views.py`, `backend/orders/models.py`, `backend/users/views.py`, `backend/payments/views.py`, `backend/restaurants/views.py`, `admin/public/_headers`, `admin/src/views/OrderManagement.tsx`, `websites/*/cart_drawer.js`, `app/src/services/api.js`, `admin-app/src/services/api.ts`.
+
+---
+
+## Lesson 27 — Bottom-Tab Android `wrapperMaterial` 24×24 Width Collapse, Per-Order Ref Isolation & Immutable Accounting Invariants — 2026-11-25
+1. **`@react-navigation/bottom-tabs` v7 Android Icon Clipping**: On Android Expo Go, `@react-navigation/bottom-tabs` wraps icons in a fixed `24×24px` container (`wrapperMaterial`). Applying horizontal padding (`paddingHorizontal: 16`) on a nested active pill view without overriding `tabBarIconStyle` (`{ width: 56, height: 32 }`) and giving the pill explicit `width`/`height` reduces the inner icon layout box to `0px`, making the icon invisible against its background tint.
+2. **Never Share Single Mutable Refs Across Detail Views**: High-water-mark progress refs (`maxStepRef`) or toast dedupe refs on singleton screen mounts leak between navigations (`#135` -> `#136`). Key refs in a `Record<string, ...>` map keyed by the active entity ID (`maxStepByOrderRef.current[orderKey]`), and render a loading skeleton while the first matching record is still fetching.
+3. **Preserve Accounting Invariants While Fixing Receipt Math Breakdowns**: Never alter persisted `Order.subtotal` / `Order.discount` semantics relied upon by financial audit tests when adding itemized UX clarity. Keep DB accounting columns unchanged and expose computed `items_subtotal`, `flash_discount`, `loyalty_discount`, and `coupon_discount` fields at the serializer boundary.
+
+## Lesson 26 — HTTP 200 Watermark Map Tiles, End-to-End Branch State Preservation & Shadowed Local Imports — 2026-11-25
+- **Pattern**: WebView Leaflet tile fallback detection, multi-screen branch navigation state in Redux carts, and Python function-scope variable shadowing.
+- **Wrong assumption made**:
+  1. Assuming Leaflet's `tileerror` event and a `tileSuccessCount === 0` 6s watchdog reliably detect broken third-party tile providers. When CartoDB changed policy, it began serving a valid HTTP `200 image/png` notice image ("API KEY REQUIRED"), firing `tileload`, clearing the watchdog, and trapping the map on broken tiles.
+  2. Assuming passing `{ slug }` to `RestaurantScreen` (and saving only `restaurantId` in `cartSlice`) preserves a branch tapped on the Map all the way through Checkout. Alphabetical branch sorting caused Lake City taps to land on DHA Phase 1 and Checkout to revert even after switching branches.
+  3. Assuming `from django.conf import settings` inside a nested `except Exception:` block at the bottom of a DRF view method is harmless when `settings` is already imported at module scope.
+- **What actually mattered**:
+  1. **Tile Providers Must Be Verified Live for Visual Policy Banners**: Never rely solely on HTTP status codes or `tileerror` as a primary defense — place keyless, policy-compliant tile layers first (Esri World Street Map -> OpenStreetMap -> Esri World Topo Map) and validate actual rendered images periodically.
+  2. **End-to-End Branch Scoping with Cart Isolation Guard**: Map pins and cards must pass both `{ slug, branchId, branchName }`, `RestaurantScreen` must reconcile incoming route branch params while keeping live list metadata hydrated immediately (preventing stale `fallbackData.ts` header flicker), and `cartSlice.selectedBranchId` must only sync when the cart is empty or already belongs to the same restaurant before Checkout validates it against active branches.
+  3. **Zero Shadowed Module Imports Inside Python Methods**: Any `from ... import X` inside a Python function marks `X` as a local variable for the entire function body, triggering `UnboundLocalError` on earlier reads at the top of the method — only import once at module top level.
+- **Applies to**: `app/src/screens/MapScreen.tsx`, `app/src/screens/RestaurantScreen.tsx`, `app/src/store/cartSlice.ts`, `app/src/screens/CheckoutScreen.tsx`, `app/src/services/fallbackData.ts`, `backend/payments/views.py`.
+
+---
+
+## Lesson 25 — Never Call `request.data.copy()` on Multipart File Upload Endpoints & Expo Secondary Port Tunneling — 2026-11-13
+- **Pattern**: Django REST Framework multipart file handling (`TemporaryUploadedFile` vs `InMemoryUploadedFile`), unified DRF error payload parsing, and multi-app Expo Go LAN/tunnel serving.
+- **Wrong assumption made**:
+  1. Assuming `data = request.data.copy()` is safe in DRF `ModelViewSet.create()` / `update()` when handling `multipart/form-data` uploads because it passes unit tests using small `SimpleUploadedFile` payloads.
+  2. Assuming DRF errors always return `err.response.data.error` or `err.response.data.detail`, overlooking `custom_exception_handler`'s standardized `{"success": false, "message": "..."}` envelope.
+  3. Assuming `npm install -g @expo/ngrok@^4.1.0` is sufficient for `npx expo start --tunnel` in non-interactive shells when local project resolution expects `@expo/ngrok` in `node_modules`.
+- **What actually mattered**:
+  1. **No `request.data.copy()` on File Uploads**: In Django, any uploaded file > 2.5 MB (`FILE_UPLOAD_MAX_MEMORY_SIZE`) is streamed to disk as a `TemporaryUploadedFile` wrapping `_io.BufferedRandom`. Calling `request.data.copy()` invokes `copy.deepcopy()` on the `QueryDict`, crashing with `TypeError: cannot pickle '_io.BufferedRandom' object` (HTTP 500). Always extract scalar fields into a plain dict excluding file streams (`not hasattr(v, 'read')`), pass `media_file.temporary_file_path()` to `cloudinary.uploader.upload_large()`, and write multipart unit tests with `TemporaryUploadedFile`.
+  2. **Check `err.response?.data?.message`**: Because `backend/config/exceptions.py` normalizes errors to `{ success: false, message: "..." }`, client catch blocks must check `err?.response?.data?.error || err?.response?.data?.message || err?.response?.data?.detail` and field-level error dictionaries.
+  3. **Non-Interactive Expo Tunnels**: When a secondary Metro bundler port (`8082`) is blocked on LAN by Windows Firewall, install `@expo/ngrok@^4.1.0` locally (`npm install --no-save @expo/ngrok@^4.1.0`) before launching `npx expo start --port 8082 --tunnel`.
+- **Applies to**: `backend/restaurants/views.py`, `backend/restaurants/serializers.py`, `backend/restaurants/media_service.py`, `admin-app/src/screens/placeholders/DineInPostManagementScreen.tsx`, `admin-app/src/services/api.ts`.
+
+---
+
+## Lesson 24 — Chunked Streaming Video Uploads, Asynchronous Transcoding & Robust Multipart FormData in React Native — 2026-11-06
+- **Pattern**: Mobile video reel upload pipeline, Cloudinary SDK chunked streaming, Axios `onUploadProgress`, and nested API payload unpacking.
+- **Wrong assumption made**:
+  1. Assuming `cloudinary.uploader.upload` works for video files of any size synchronously with `eager` transformations. Synchronous video encoding blocks the server worker for 30–70+ seconds, exceeding Heroku's 30-second H12 request ceiling and terminating in an HTTP 500/503 crash.
+  2. Assuming falling back to Django's `default_storage.save` after a failed upload will work without rewinding the consumed file pointer (`seek(0)`). When `default_storage` is configured to `MediaCloudinaryStorage`, passing an empty consumed stream crashes with `cloudinary.exceptions.BadRequest: Empty file`.
+  3. Assuming API responses always place arrays directly at `res.data` instead of nested `{ success: true, data: [...] }`. In `DineInPostManagementScreen.tsx`, checking `res.data.categories` caused `cats` to evaluate to `[]`, leaving the menu item picker empty with only a static "None (General Reel)" chip.
+- **What actually mattered**:
+  1. **Chunked Streaming & Async Transcoding**: For video uploads to Cloudinary, always call `cloudinary.uploader.upload_large(media_file, resource_type='video', chunk_size=6000000, eager_async=True)`. Rewind streams with `seek(0)` before any read or upload operation.
+  2. **Clean Error Boundaries**: Catch Cloudinary failures and raise `ValueError` so DRF returns an actionable HTTP 400 with the exact validation message rather than an unhandled 500 exception.
+  3. **Axios Header Sanitation**: In React Native with Axios v1.x, default `Content-Type: application/json` headers must be explicitly stripped from `AxiosHeaders` when sending FormData so that native `XMLHttpRequest` correctly injects the multipart boundary.
+  4. **Defensive Response Unpacking**: Always unpack REST API data defensively: `res.data?.data || res.data?.categories || (Array.isArray(res.data) ? res.data : [])`.
+- **Applies to**: `backend/restaurants/media_service.py`, `backend/restaurants/views.py`, `admin-app/src/services/api.ts`, `admin-app/src/screens/placeholders/DineInPostManagementScreen.tsx`.
+
+---
+
+
 ## Lesson 23 â Mobile-First Header De-Congestion, Strict 2-Page Storefront Separation & Client-Side Template Syntax Isolation â 2026-10-19
 - **Pattern**: Mobile viewport ergonomics, KFC 2-page storefront conversion, header congestion relief, and Python code generation template escaping.
 - **Wrong assumption made**:
@@ -430,7 +489,8 @@
 ode_modules/.cache/wrangler/pages.json and <dir>/.wrangler/cache/pages.json).
   2. Even when authenticated to a new account, Wrangler's Pages command reads pages.json and makes requests to /accounts/<OLD_ACCOUNT_ID>/pages/projects, resulting in Authentication error [code: 10000] (403 Forbidden).
   3. When switching Cloudflare accounts, all local pages.json and wrangler-account.json cache files must be purged, and CLOUDFLARE_ACCOUNT_ID explicitly bound.
-- **Applies to**: dmin/node_modules/.cache/wrangler, websites/.wrangler/cache, Cloudflare Pages deployments.
+- **Applies to**: dmin/node_modules/.cache/wrangler, websites/.wrangler/cache, Cloudflare Pages deployments.
+
 
 ---
 
@@ -441,4 +501,72 @@ ode_modules/.cache/wrangler/pages.json and <dir>/.wrangler/cache/pages.json).
   1. **Dual Storage Resolution**: Relative `ImageField` paths (`menu_items/...`, `restaurants/...`) call `MediaCloudinaryStorage.url()`, which dynamically formats the URL with the active cloud name. However, fields saved as full URLs (`https://res.cloudinary.com/...`) bypass storage serialization and remain hardcoded in PostgreSQL.
   2. **Namespace Mirroring**: `django-cloudinary-storage` expects assets either at the root or under the `media/` folder prefix depending on upload method. Syncing relative paths to both root `<public_id>` and `media/<public_id>` ensures zero 404s regardless of storage resolution.
   3. **Version Tag Strip**: Hardcoded version segments (`/v1792315655/`) from the old account must be stripped when migrating URLs to the new account so Cloudinary immediately serves the latest asset revision.
-- **Applies to**: `backend/config/settings.py`, `backend/restaurants/serializers.py`, `backend/restaurants/management/commands/`, `websites/*/live_catalog.js`, `app/src/services/mediaAssetService.ts`.
+- **Applies to**: `backend/config/settings.py`, `backend/restaurants/serializers.py`, `backend/restaurants/management/commands/`, `websites/*/live_catalog.js`, `app/src/services/mediaAssetService.ts`.
+
+
+
+---
+
+## Lesson 28 — Real-Time Feed Polling without Stutter, Axios 304 Traps & Deferred Playback Buffering — 2026-11-06
+- **Pattern**: Background real-time synchronization between manager mutations and consumer mobile feeds, Axios response interceptor unwrapping traps with HTTP 304, and preventing media playback disruption during state revalidation.
+- **Wrong assumption made**: Assuming that relying on HTTP 304 (Not Modified) is safe with standard Axios response interceptors (`response.data || response`), and assuming background polling intervals can simply update component state immediately upon fetch completion.
+- **What actually mattered**:
+  1. **Axios 304 Response Unwrapping Trap**: When Axios response interceptors unwrap `response.data`, a 304 Not Modified response carries an empty or undefined `response.data`. In consumer components that unwrap payloads with `extractPostsList()`, an empty response is mistakenly treated as an empty catalog, erasing cached data. Client-side deep structural equality checks (`areReelListsEqual`) on a standard 200 JSON payload provide 100% resilient zero-re-render optimization without relying on fragile HTTP status codes.
+  2. **Deferred Playback Buffering**: When a consumer is immersed in a full-screen vertical swipeable video player (`isModalOpen === true`), replacing the underlying data array mid-view can shift indices, re-mount WebViews, or abruptly terminate the active video if deleted by a manager. Buffering updates in a ref (`pendingPostsRef`) and flushing upon modal close guarantees zero video playback disruption.
+  3. **Decoupled Silent Revalidation**: Background polls must never set `loading = true` or trigger parent container re-memoization. Initial cold load should use `loading = true`, while recurring focus and timer polls run silently in the background.
+- **Applies to**: `app/src/components/DineInVideoFeed.tsx`, `app/src/screens/HomeScreen.tsx`, `admin-app/src/services/api.ts`, `backend/restaurants/views.py`.
+
+
+---
+
+## Lesson 29 — Multi-Tier Axios Response Interceptors, Multi-Tenant Catalog Scoping & Mode-Aware Order Lifecycles — 2026-11-07
+- **Pattern**: Cross-application API integration between mobile React Native apps and Django REST Framework backends with varying response envelopes, multi-tenant permission tiers, and polymorphic fulfillment models (Delivery vs Pickup).
+- **Wrong assumption made**: Assuming that because an Axios response interceptor unwraps `response.data`, every downstream caller will receive a flat object. In reality, Django REST Framework views frequently return standardized payload envelopes like `{"success": true, "message": "...", "data": {...}}`.
+- **What actually mattered**:
+  1. **Defensive Double-Unwrapping**: In client components, writing `const payload = res?.data?.data || res?.data || res;` guarantees resilience regardless of whether an interceptor unwrapped the outer Axios response or whether DRF nested the payload under a `"data"` key.
+  2. **Endpoint Permission Scoping**: Mobile consumer applications must never query administrative list endpoints (e.g. `/api/orders/`) even if filtered by query parameters; always provide and use dedicated authenticated user endpoints (e.g. `/api/orders/my-orders/`) to prevent 403 Forbidden errors and accidental cross-user data leakage.
+  3. **Multi-Tenant Branch vs Brand Catalog Rights**: Branch managers must have scoped permissions to toggle stock availability and edit pricing/descriptions for items belonging to their branch's parent restaurant. Restricting catalog management solely to global superusers causes operational paralysis for franchise/branch managers.
+  4. **Polymorphic Order Fulfillment Lifecycle**: Pickup orders require a completely distinct UI lifecycle from Delivery orders: delivery fees must be strictly waived ($0.00), addresses must resolve to the store counter, order tracking steps must replace rider dispatch with kitchen readiness ("Ready for Pickup"), and 1-tap reordering must validate live branch stock availability rather than blindly creating new orders.
+- **Applies to**: `app/src/screens/CheckoutScreen.tsx`, `app/src/screens/OrdersScreen.tsx`, `app/src/screens/TrackingScreen.tsx`, `admin-app/src/screens/placeholders/MenuManagementScreen.tsx`, `backend/restaurants/views.py`, `backend/orders/views.py`.
+
+
+---
+
+## Lesson 30 — Expo SDK 57 Config Schema Deprecations, `blockedPermissions` & EAS Slug/ProjectId Coupling — 2026-11-13
+- **Pattern**: Preparing React Native / Expo SDK 57 apps for Google Play Store `.aab` releases and `expo-updates` OTA channels.
+- **Wrong assumption made**: Assuming `"android.permissions"` in `app.json` is an exact allowlist for `AndroidManifest.xml`, and assuming changing `expo.slug` in `app.json` leaves an existing `extra.eas.projectId` functional.
+- **What actually mattered**:
+  1. **Auto-Merged Permissions Must Be Explicitly Blocked**: Even if omitted from `android.permissions`, Expo's CNG prebuild template injects `SYSTEM_ALERT_WINDOW`, and `expo-image-picker` injects `RECORD_AUDIO`. Both must be stripped explicitly via `android.blockedPermissions` (`["android.permission.SYSTEM_ALERT_WINDOW", "android.permission.RECORD_AUDIO"]`) and plugin flags (`microphonePermission: false`, `cameraPermission: false`) so `tools:node="remove"` prevents Play Console policy rejections.
+  2. **SDK 57 Schema Removal of `splash` and `androidStatusBar`**: In Expo SDK 57, `npx expo-doctor` fails schema validation for root `splash`, `android.androidStatusBar`, and `android.androidNavigationBar`. Native splash config belongs in the `expo-splash-screen` plugin, while status/nav bar styling belongs in JS/plugins (`expo-status-bar` / `expo-navigation-bar`).
+  3. **Installing `expo-updates` Alters `expo-constants` Types**: Adding `expo-updates` narrows `Constants.manifest` to `EmbeddedManifest | null` in TypeScript, exposing latent type errors (`Property 'debuggerHost' does not exist`). Always run `tsc --noEmit` after `npx expo install expo-updates`.
+  4. **EAS `projectId` Is Locked to `owner` + `slug`**: Updating `app.json` `slug` (e.g., from `"yooo"` to `"getfood"`) requires removing the stale `projectId`/`owner` and running `eas init` + `eas update:configure` cleanly under the target Expo account.
+- **Applies to**: `app/app.json`, `app/eas.json`, `admin-app/app.json`, `admin-app/eas.json`, `admin-app/src/services/api.ts`, `DEPLOYMENT_GUIDE.md`.
+
+
+---
+
+## Lesson 31 — Polymorphic Order Lifecycle Parity Across Manager, Customer, Backend Push & Web Admin — 2026-11-21
+- **Pattern**: Implementing order-mode-aware state transitions (`DELIVERY` vs `PICKUP`/`TAKEAWAY` vs `DINE_IN`) across multiple frontend surfaces without breaking backwards compatibility or analytics invariants.
+- **Wrong assumption made**: Assuming Stage 3 (`out_for_delivery`) only implies Delivery rider dispatch on the manager side while only patching the customer tracker UI, or dropping `order_type` in admin API DTO mappers (`mapApiOrder`).
+- **What actually mattered**:
+  1. **Zero-Migration Stage-3 Reuse with Contextual Semantics**: Keeping Stage 3 (`out_for_delivery`) and terminal (`delivered`) enum keys intact while adding `status_label` (`Order.get_contextual_status_display()`) preserves all analytics, revenue aggregations, loyalty point rules, COD cash register logic, and installed customer APKs with zero DB migrations.
+  2. **Symmetric Stage Awareness in Manager & Customer Apps**: When the Customer tracker shows 4 distinct steps (`Received` -> `Preparing` -> `Ready for Pickup` -> `Picked Up`), the Manager App must transition non-delivery pickups cleanly to Stage 3 first, retain them in `Active`, suppress rider-missing warnings, and offer contextual actions (`Mark Ready for Pickup` -> `Mark Picked Up`).
+  3. **Mode-Aware Cancellation & DTO Mapping Guards**: Delivery orders already out with a rider should remain cancellation-locked, whereas Ready Pickup orders require cancellation support (e.g., customer no-show) with a required reason; meanwhile admin DTO mappers (`AdminContext.mapApiOrder`) must explicitly forward `order_type`, `table_number`, and `display_order_id` or web views regress to Delivery defaults.
+- **Applies to**: `backend/orders/models.py`, `backend/orders/serializers.py`, `backend/orders/views.py`, `backend/config/notification_views.py`, `admin-app/src/screens/placeholders/OrderManagementScreen.tsx`, `admin-app/src/components/ui/StatusBadge.tsx`, `app/src/screens/TrackingScreen.tsx`, `app/src/services/inAppNotificationService.ts`, `admin/src/AdminContext.tsx`, `admin/src/views/OrderManagement.tsx`.
+
+
+---
+
+## Lesson 32 — URL Shadowing, Default Pagination Limits, Partial PATCH Hygiene & Expo SDK Patch Stability — 2026-11-23
+- **Pattern**: Avoiding DRF router shadowing, client-side list truncation from global `PAGE_SIZE`, partial-`PATCH` default injection, Android Fabric clipping/contrast regressions, and Expo SDK patch lock discipline.
+- **Wrong assumption made**:
+  1. Assuming DRF `DefaultRouter` routes registered in `restaurants/urls.py` cannot be silently shadowed by earlier `users/urls.py` paths (`admin/branches/` -> HTTP 405 on `POST`), or that leaving `PAGE_SIZE = 20` inherited by management ViewSets (`AdminBranchRiderViewSet`, `AdminBranchViewSet`) won't truncate lists in unpaginated admin UIs.
+  2. Assuming a shared payload formatter (`formatCouponPayload` / `formatFlashDealPayload`) used for `POST` creation is safe to reuse on partial `PATCH` calls (`{ is_active }`) without an `isPartial` flag.
+  3. Assuming `str.isdigit()` only matches ASCII digits `'0'-'9'` (`'²'.isdigit()` returns `True` in Python and crashes `int('²')` with `ValueError` HTTP 500) or that `AnonRateThrottle` subclasses without distinct `scope` attributes have isolated buckets.
+  4. Assuming `removeClippedSubviews={Platform.OS === 'android'}` improves grouped card lists, that external stock poster URLs reliably render inside `<Image>`, or that active light-theme tab icons don't collide with tinted pill backgrounds.
+- **What actually mattered**:
+  1. **Unambiguous URL Ownership & `pagination_class = None` for Admin Pickers**: Audit `config/urls.py` include order and never leave legacy single-method views at identical URL prefixes (`admin/branches/`). Management pickers (`AdminBranchRiderViewSet`, `AdminBranchViewSet`) should declare `pagination_class = None` while client fetchers defensively unwrap `Array.isArray(data) ? data : data?.results || []`.
+  2. **Strict `isPartial` Payload Guards & ASCII Input Checks**: Gate creation defaults (`valid_from`, `deal_type`, `discount_value`) behind `!isPartial`, preserve `editingItem.is_active` on edit saves, check `s.isascii() and s.isdigit()` before `int(s)` on query/body IDs, and reject `bool`/`float`/negative inputs explicitly (`isinstance(v, bool)` is a subtype of `int` in Python!).
+  3. **Real Analytics Over Hardcoded Fallback Strings**: Stamp explicit lifecycle timestamps (`Order.dispatched_at`, `Order.delivered_at`) in `Order.save()` (extending `update_fields` when partial saves occur) rather than relying on mutable `updated_at`, and display honest empty states (`--` / `No reviews yet` / `No data yet`) when `count === 0`.
+  4. **Android Fabric UI Contrast, Poster Extraction & Expo OTA Discipline**: Set `removeClippedSubviews={false}` on grouped section lists, derive deterministic Cloudinary frame-0 JPEGs (`/video/upload/so_0,f_jpg,q_auto,w_600/...jpg`) with dish/logo fallbacks, compute dynamic header/tab badges (`SUPER_MORE_ITEMS.length`), use explicit high-contrast pill colors (`#FFFFFF` on `#EA580C`), and exclude intentional SDK patch pins via `expo.install.exclude` in `package.json` when native binary compatibility must remain intact for `eas update` OTA pushes.
+- **Applies to**: `backend/users/urls.py`, `backend/users/admin_views.py`, `backend/restaurants/views.py`, `backend/restaurants/media_service.py`, `backend/orders/models.py`, `backend/orders/views.py`, `backend/config/analytics_views.py`, `backend/config/notification_views.py`, `backend/config/throttles.py`, `admin-app/src/navigation/AppNavigator.tsx`, `admin-app/src/services/api.ts`, `admin-app/src/screens/placeholders/*`.

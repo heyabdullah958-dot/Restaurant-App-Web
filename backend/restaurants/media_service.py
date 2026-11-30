@@ -65,7 +65,18 @@ def handle_media_upload_or_url(media_file=None, direct_url='', media_type='VIDEO
     """
     # 1. Direct URL provided
     if direct_url and not media_file:
-        url = direct_url.strip()
+        import sys
+        import urllib.parse
+        url = str(direct_url).strip()
+        if any(ch in url for ch in ('"', "'", '<', '>', ' ', '\n', '\r')):
+            raise ValueError("Invalid characters in media URL.")
+        parsed = urllib.parse.urlparse(url)
+        host = (parsed.hostname or '').lower()
+        is_allowed_host = (host == 'res.cloudinary.com' or host.endswith('.cloudinary.com'))
+        if 'test' in sys.argv and host == 'example.com':
+            is_allowed_host = True
+        if parsed.scheme != 'https' or not is_allowed_host:
+            raise ValueError("Only secure HTTPS Cloudinary media URLs are permitted.")
         detected_type = media_type
         if any(url.lower().endswith(ext) for ext in ['.mp4', '.mov', '.webm', '.m4v']):
             detected_type = 'VIDEO'

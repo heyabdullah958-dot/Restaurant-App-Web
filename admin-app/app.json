@@ -13,6 +13,7 @@
     "android": {
       "package": "com.getfood.manager",
       "versionCode": 3,
+      "allowBackup": false,
       "adaptiveIcon": {
         "backgroundColor": "#0F172A",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -63,7 +64,8 @@
           "backgroundColor": "#0F172A"
         }
       ],
-      "expo-status-bar"
+      "expo-status-bar",
+      "expo-secure-store"
     ],
     "web": {
       "favicon": "./assets/favicon.png"
@@ -72,9 +74,9 @@
       "policy": "appVersion"
     },
     "updates": {
-      "enabled": true,
+      "enabled": false,
       "fallbackToCacheTimeout": 0,
-      "checkAutomatically": "ON_LOAD",
+      "checkAutomatically": "NEVER",
       "url": "https://u.expo.dev/e42ae266-b7f4-491f-bd81-91f4c5cf362c"
     },
     "extra": {

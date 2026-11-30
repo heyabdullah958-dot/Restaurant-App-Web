@@ -9,6 +9,7 @@ class CouponValidateSerializer(serializers.Serializer):
     subtotal = serializers.DecimalField(max_digits=10, decimal_places=2)
     restaurant_id = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     branch_id = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    order_type = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     guest_phone = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     phone = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     
@@ -83,6 +84,10 @@ class CouponValidateSerializer(serializers.Serializer):
                 branch_name = coupon.branch.name if coupon.branch else "another branch"
                 logger.warning(f"[PROMO VALIDATION FAILED] Code '{coupon.code}' BRANCH MISMATCH (Coupon Branch ID #{coupon.branch_id} vs Request Branch ID #{req_branch_id}).")
                 raise serializers.ValidationError(f"Promo code '{coupon.code}' is only valid for branch '{branch_name}'.")
+
+        raw_order_type = str(data.get('order_type') or '').strip().upper()
+        if getattr(coupon, 'is_dine_in_only', False) and raw_order_type and raw_order_type != 'DINE_IN':
+            raise serializers.ValidationError(f"Promo code '{coupon.code}' is valid for Dine-In orders only.")
 
         request = self.context.get('request')
         from .models import CouponUsage
@@ -168,6 +173,15 @@ class CouponSerializer(serializers.ModelSerializer):
         if valid_from and valid_to and valid_to < valid_from:
             raise serializers.ValidationError({"valid_to": "Expiration date must be after start date."})
 
+        target_rest = data.get('restaurant', getattr(self.instance, 'restaurant', None))
+        request = self.context.get('request')
+        if not target_rest and request and request.user and not request.user.is_superuser:
+            from config.admin_utils import get_managed_restaurant
+            target_rest = get_managed_restaurant(request.user)
+        branch = data.get('branch', getattr(self.instance, 'branch', None))
+        if branch and target_rest and branch.restaurant_id != target_rest.id:
+            raise serializers.ValidationError({"branch": "Selected branch does not belong to the target restaurant."})
+
         return data
 
 
@@ -217,6 +231,28 @@ class FlashDealSerializer(serializers.ModelSerializer):
         valid_until = data.get('valid_until', getattr(self.instance, 'valid_until', None))
         if valid_from and valid_until and valid_until < valid_from:
             raise serializers.ValidationError({"valid_until": "Valid until must be on or after valid from date."})
+
+        target_rest = data.get('restaurant', getattr(self.instance, 'restaurant', None))
+        request = self.context.get('request')
+        if not target_rest and request and request.user and not request.user.is_superuser:
+            from config.admin_utils import get_managed_restaurant
+            target_rest = get_managed_restaurant(request.user)
+
+        branch = data.get('branch', getattr(self.instance, 'branch', None))
+        if branch and target_rest and branch.restaurant_id != target_rest.id:
+            raise serializers.ValidationError({"branch": "Selected branch does not belong to the target restaurant."})
+
+        if target_rest:
+            categories = data.get('categories', None)
+            if categories is not None:
+                for cat in categories:
+                    if cat.restaurant_id != target_rest.id:
+                        raise serializers.ValidationError({"categories": f"Category '{cat.name}' belongs to another restaurant."})
+            menu_items = data.get('menu_items', None)
+            if menu_items is not None:
+                for mi in menu_items:
+                    if mi.category and mi.category.restaurant_id != target_rest.id:
+                        raise serializers.ValidationError({"menu_items": f"Menu item '{mi.name}' belongs to another restaurant."})
 
         return data
 

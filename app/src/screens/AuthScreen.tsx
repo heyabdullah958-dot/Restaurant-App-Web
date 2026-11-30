@@ -189,7 +189,7 @@ export default function AuthScreen({ navigation, route }: { navigation: any; rou
           });
         }
       } catch (err) {
-        console.warn('[AuthScreen] Navigation reset fallback:', err);
+        if (__DEV__) console.warn('[AuthScreen] Navigation reset fallback:', err);
         if (returnScreen && MAIN_TAB_SCREENS.includes(returnScreen)) {
           (navigation as any).navigate('Main', { screen: returnScreen, params });
         } else if (returnScreen) {

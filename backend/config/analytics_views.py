@@ -136,9 +136,13 @@ class RestaurantAnalyticsView(APIView):
     permission_classes = [IsAdminUser]
 
     def get(self, request, restaurant_id):
+        from config.admin_utils import get_managed_restaurant, get_managed_branch
+        managed_branch = None
         if not request.user.is_superuser:
-            from config.admin_utils import get_managed_restaurant
+            managed_branch = get_managed_branch(request.user)
             managed_restaurant = get_managed_restaurant(request.user)
+            if not managed_restaurant and managed_branch:
+                managed_restaurant = managed_branch.restaurant
             if not managed_restaurant or str(managed_restaurant.id) != str(restaurant_id):
                 return Response({'error': 'You do not have permission to view this restaurant\'s analytics.'}, status=403)
         today = timezone.now().date()
@@ -150,7 +154,13 @@ class RestaurantAnalyticsView(APIView):
         except Restaurant.DoesNotExist:
             return Response({'error': 'Restaurant not found'}, status=404)
 
-        summary_agg = Order.objects.filter(restaurant=restaurant).aggregate(
+        # Single-branch managers are strictly scoped to their assigned branch so sister-branch revenue never leaks
+        base_orders_qs = Order.objects.filter(restaurant=restaurant)
+        is_branch_scoped = bool(not request.user.is_superuser and managed_branch and managed_branch.restaurant_id == restaurant.id)
+        if is_branch_scoped:
+            base_orders_qs = base_orders_qs.filter(branch=managed_branch)
+
+        summary_agg = base_orders_qs.aggregate(
             orders_today=Count('id', filter=Q(created_at__date=today)),
             orders_7d=Count('id', filter=Q(created_at__date__gte=last_7)),
             orders_30d=Count('id', filter=Q(created_at__date__gte=last_30)),
@@ -159,8 +169,7 @@ class RestaurantAnalyticsView(APIView):
         )
 
         # Daily breakdown (efficient single-query approach, delivered revenue)
-        restaurant_orders_7d = Order.objects.filter(
-            restaurant=restaurant,
+        restaurant_orders_7d = base_orders_qs.filter(
             created_at__date__gte=today - timedelta(days=6)
         ).annotate(
             date_only=TruncDate('created_at')
@@ -181,9 +190,7 @@ class RestaurantAnalyticsView(APIView):
             })
 
         brand_revenue_30d = float(summary_agg['revenue_30d'] or 0)
-        from config.admin_utils import get_managed_branch
-        managed_branch = get_managed_branch(request.user) if not request.user.is_superuser else None
-        if managed_branch and managed_branch.restaurant_id == restaurant.id:
+        if is_branch_scoped:
             branches_list = list(Branch.objects.filter(id=managed_branch.id))
         else:
             branches_list = list(Branch.objects.filter(restaurant=restaurant))

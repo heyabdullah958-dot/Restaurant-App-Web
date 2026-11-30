@@ -249,7 +249,7 @@ export const OrderManagementScreen = ({ navigation, route }: any) => {
         setSelectedRiderId(null);
       }
     } catch (err) {
-      console.warn('Failed to load riders for dispatch modal:', err);
+      if (__DEV__) console.warn('Failed to load riders for dispatch modal:', err);
     } finally {
       setLoadingRiders(false);
     }

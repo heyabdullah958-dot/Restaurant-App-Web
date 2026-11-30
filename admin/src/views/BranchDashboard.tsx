@@ -479,7 +479,13 @@ export const BranchDashboard: React.FC = () => {
                         ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20'
                         : 'bg-orange-500/10 text-orange-600 dark:text-orange-400 border-orange-500/20'
                     }`}>
-                      {order.status.replace(/_/g, ' ')}
+                      {order.status === 'out_for_delivery' && (order.order_type === 'PICKUP' || order.order_type === 'TAKEAWAY')
+                        ? 'ready for pickup'
+                        : order.status === 'delivered' && (order.order_type === 'PICKUP' || order.order_type === 'TAKEAWAY')
+                        ? 'picked up'
+                        : order.status === 'delivered' && order.order_type === 'DINE_IN'
+                        ? 'served'
+                        : order.status.replace(/_/g, ' ')}
                     </span>
                   </div>
                 </div>

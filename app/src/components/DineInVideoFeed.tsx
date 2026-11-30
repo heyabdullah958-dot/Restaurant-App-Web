@@ -239,7 +239,26 @@ const resolveBrandSlug = (post: DineInFeedPost): string => {
   return 'jushhpk';
 };
 
-const buildReelHtml = (videoStreamUrl: string, posterUrl?: string) => `
+const escapeHtmlAttr = (val: string): string =>
+  String(val || '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+const sanitizeCloudinaryMediaUrl = (url?: string): string => {
+  const cleaned = String(url || '').trim();
+  if (cleaned.startsWith('https://res.cloudinary.com/')) {
+    return escapeHtmlAttr(cleaned);
+  }
+  return '';
+};
+
+const buildReelHtml = (videoStreamUrl: string, posterUrl?: string) => {
+  const safeVideo = sanitizeCloudinaryMediaUrl(videoStreamUrl);
+  const safePoster = sanitizeCloudinaryMediaUrl(posterUrl);
+  return `
 <!DOCTYPE html>
 <html>
   <head>
@@ -269,8 +288,8 @@ const buildReelHtml = (videoStreamUrl: string, posterUrl?: string) => `
     <div id="tapArea"></div>
     <video
       id="vPlayer"
-      src="${videoStreamUrl}"
-      poster="${posterUrl || ''}"
+      src="${safeVideo}"
+      poster="${safePoster}"
       loop
       playsinline
       webkit-playsinline
@@ -333,6 +352,7 @@ const buildReelHtml = (videoStreamUrl: string, posterUrl?: string) => `
   </body>
 </html>
 `;
+};
 
 interface ReelSlideProps {
   item: DineInFeedPost;
@@ -408,8 +428,14 @@ const ReelSlide: React.FC<ReelSlideProps> = React.memo(({
           mediaPlaybackRequiresUserAction={false}
           javaScriptEnabled={true}
           domStorageEnabled={true}
-          mixedContentMode="always"
-          originWhitelist={['*']}
+          allowFileAccess={false}
+          allowUniversalAccessFromFileURLs={false}
+          setSupportMultipleWindows={false}
+          mixedContentMode="never"
+          originWhitelist={['https://res.cloudinary.com', 'about:blank']}
+          onShouldStartLoadWithRequest={(req) =>
+            req.url === 'about:blank' || req.url.startsWith('https://res.cloudinary.com/')
+          }
           androidLayerType="hardware"
           containerStyle={{ backgroundColor: 'transparent' }}
           style={[StyleSheet.absoluteFill, { backgroundColor: 'transparent' }]}

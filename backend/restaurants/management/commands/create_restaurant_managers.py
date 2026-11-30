@@ -51,20 +51,12 @@ class Command(BaseCommand):
             ))
             return
 
-        # ── 2. Pre-hashed fallback passwords (restaurant-level accounts) ───
-        #    These are only used for restaurant-level managers (no branches).
-        #    Branch-level managers use auto-generated passwords set via set_password().
-        HASHED_PASSWORDS = {
-            'seenbanao':      'pbkdf2_sha256$1200000$bJ2RyRdMfKKDxg6R8Km3Wy$StWrxqqe6/zZ/2SPPENiP6JKzkfJ7MXljgdAHeiiIYg=',
-            'dineatblue':     'pbkdf2_sha256$1200000$jwD8Ti6WP31mCIZY8toBYW$yO5ub2WRHRbNJMNNBKZ4OzyM6ydppk8ZfuU4KRYlpq8=',
-            'jushhpk':        'pbkdf2_sha256$1200000$ip4tnzIuXVNGa7VYlhAo9C$Sf1K2ihNJtfyTn9euDYGqo0xC8JO8Y/+l2DiIX266MM=',
-            'tandooristoppk': 'pbkdf2_sha256$1200000$4ilAxSVx1SwOSaI9YvJhGa$xKbCmZpHXL0vUqBKaK4liarc7OK+C3ANNL/ssKVeOac=',
-            'sandmelts':      'pbkdf2_sha256$1200000$om7LOoSuZ0Ek1L3Pi1yrDB$XjxhYP0VCLTu6MOkq/qxrpv9Oo0sOg1UGTLcGRXmN/g=',
-            'birdmanfoodspk': 'pbkdf2_sha256$1200000$cg6XBYZEZuxdB0DKmh9Yfh$lwqgJn+R/5tMQqUI+YZrM2GbHKlUggVwEsUSdgMKOtk=',
-            'getafomo':       'pbkdf2_sha256$1200000$0cmjdwyJjy0KDs7YEzLgUC$UllA5bvxGEbYpjTNfQu0oRT9PWgZhU8raLgOFT0GsH8=',
-        }
+        import os
+        from django.utils.crypto import get_random_string
 
-        # ── 3. Process each restaurant ─────────────────────────────────────
+        initial_password_override = os.environ.get('INITIAL_MANAGER_PASSWORD', '').strip()
+
+        # ── 2. Process each restaurant ─────────────────────────────────────
         restaurants = Restaurant.objects.prefetch_related('branches').all()
         if not restaurants.exists():
             self.stdout.write(self.style.WARNING(
@@ -96,10 +88,11 @@ class Command(BaseCommand):
                         }
                     )
 
-                    # Set a known default password on first creation only
+                    # Set initial password only for newly created users (never overwrite live passwords)
                     if created_user:
-                        default_password = f"Branch@{rest.slug[:6].capitalize()}2025!"
-                        user.set_password(default_password)
+                        initial_pwd = initial_password_override or get_random_string(24)
+                        user.set_password(initial_pwd)
+                        user.must_change_password = True
 
                     user.is_staff  = True
                     user.is_active = True
@@ -125,7 +118,6 @@ class Command(BaseCommand):
                 # ── Restaurant-level fallback (no branches seeded yet) ─────
                 username   = f"manager_{rest.slug}"
                 email      = f"manager.{rest.slug}@getfoodpk.com"
-                hashed_pwd = HASHED_PASSWORDS.get(rest.slug, '')
 
                 user, created_user = User.objects.get_or_create(
                     username=username,
@@ -133,12 +125,13 @@ class Command(BaseCommand):
                         'email':     email,
                         'is_staff':  True,
                         'is_active': True,
-                        'password':  hashed_pwd,
                     }
                 )
 
-                if created_user or not user.password or not user.password.startswith('pbkdf2_'):
-                    user.password = hashed_pwd
+                if created_user:
+                    initial_pwd = initial_password_override or get_random_string(24)
+                    user.set_password(initial_pwd)
+                    user.must_change_password = True
                 user.is_staff  = True
                 user.is_active = True
                 user.save()

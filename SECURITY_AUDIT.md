@@ -85,9 +85,9 @@ The investigation identified **16 security vulnerabilities**, categorized as fol
   - `CREDENTIALS.md` (lines 1–69)
 - **Vulnerability Mechanism:**
   `CREDENTIALS.md` is actively tracked in Git version control and contains default and production passwords for:
-  - Super Admin HQ: `admin` / `admin123`
-  - All 7 Brand Managers: `manager_seenbanao` (`seenbanao123`), `manager_dineatblue` (`dineatblue123`), `manager_jushhpk` (`jushhpk123`), `manager_tandooristoppk` (`tandooristoppk@2025`), `manager_sandmelts` (`sandmelts123`), `manager_birdmanfoodspk` (`birdmanfoodspk123`), `manager_getafomo` (`getafomo123`)
-  - Branch Managers: `manager_jushhpk_johar_town` (`admin123`), `manager_jushhpk_dha_phase_1` (`Branch@Jushhp2025!`), etc.
+  - Super Admin HQ: `admin` / `<REDACTED_ROTATED_CREDENTIAL>`
+  - All 7 Brand Managers: `manager_seenbanao` (`<REDACTED>`), `manager_dineatblue` (`<REDACTED>`), `manager_jushhpk` (`<REDACTED>`), `manager_tandooristoppk` (`<REDACTED>`), `manager_sandmelts` (`<REDACTED>`), `manager_birdmanfoodspk` (`<REDACTED>`), `manager_getafomo` (`<REDACTED>`)
+  - Branch Managers: `manager_jushhpk_johar_town` (`<REDACTED>`), `manager_jushhpk_dha_phase_1` (`<REDACTED>`), etc.
 
 - **Proof of Concept / Attack Scenario:**
   Any individual with read access to the GitHub/GitLab repository, developer backup, or cloned workstation can immediately authenticate against the live production APIs and dashboards (`https://getfoodpk-fd9b20442fcf.herokuapp.com` and `https://foodsphere-admin.pages.dev`) as Super Admin, gaining complete access to order databases, customer PII, and financial ledgers.

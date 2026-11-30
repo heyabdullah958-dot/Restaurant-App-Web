@@ -78,8 +78,8 @@ def resolve_active_deal_for_item(menu_item, order_mode='ALL', branch_id=None, cu
         if deal.restaurant_id and deal.restaurant_id != restaurant_id:
             continue
 
-        if deal.branch_id and branch_id:
-            if str(deal.branch_id) != str(branch_id):
+        if deal.branch_id:
+            if not branch_id or str(deal.branch_id) != str(branch_id):
                 continue
 
         if deal.order_mode != 'ALL' and order_mode != 'ALL':

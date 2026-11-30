@@ -91,15 +91,7 @@ def _dispatch_order_notifications(
 
 
 
-from rest_framework_simplejwt.authentication import JWTAuthentication
-
-
-class OptionalJWTAuthentication(JWTAuthentication):
-    def authenticate(self, request):
-        try:
-            return super().authenticate(request)
-        except Exception:
-            return None
+from config.jwt_auth import OptionalHardenedJWTAuthentication as OptionalJWTAuthentication
 
 
 class OrderListCreateView(generics.ListCreateAPIView):
@@ -356,15 +348,26 @@ class OrderTrackView(APIView):
 
         data = OrderDetailSerializer(order, context={'request': request}).data
 
-        # PII Protection: Redact phone & address if token is missing/invalid and user is not owner/staff
-        # Note: branch_name, branch_address, branch_phone (and PICKUP delivery_address) are public outlet info.
+        # PII Protection: Redact tracking_token, phone, rider & address unless valid token,
+        # authenticated order owner, superuser, or tenant/branch-scoped manager.
         user = request.user
-        is_owner_or_staff = user and user.is_authenticated and (
-            (order.user and order.user == user) or user.is_staff
-        )
+        is_authorized_viewer = False
+        if user and user.is_authenticated:
+            if (order.user_id and order.user_id == user.id) or user.is_superuser:
+                is_authorized_viewer = True
+            elif user.is_staff:
+                from config.admin_utils import get_managed_branch, get_managed_restaurant
+                managed_branch = get_managed_branch(user)
+                managed_restaurant = get_managed_restaurant(user)
+                if managed_branch:
+                    is_authorized_viewer = bool(order.branch_id == managed_branch.id)
+                elif managed_restaurant:
+                    is_authorized_viewer = bool(order.restaurant_id == managed_restaurant.id)
+
         has_valid_token = bool(order.tracking_token and token and str(order.tracking_token).strip() == str(token).strip())
 
-        if not (is_owner_or_staff or has_valid_token):
+        if not (is_authorized_viewer or has_valid_token):
+            data['tracking_token'] = None
             raw_name = data.get('guest_name')
             if raw_name:
                 parts = str(raw_name).strip().split()
@@ -376,6 +379,7 @@ class OrderTrackView(APIView):
                 data['delivery_address'] = "[Protected]"
             data['delivery_lat'] = None
             data['delivery_lng'] = None
+            data['rider'] = None
 
         return Response({
             'success': True,

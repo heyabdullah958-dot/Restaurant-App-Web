@@ -109,21 +109,25 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
 
     @classmethod
     def get_token(cls, user):
+        from config.jwt_auth import stamp_token_claims
         token = super().get_token(user)
-        # Inject custom claims expected by the React Admin Panel
-        token['username'] = user.username
-        token['is_staff'] = user.is_staff
-        token['is_superuser'] = user.is_superuser
-        token['must_change_password'] = getattr(user, 'must_change_password', False)
-        
-        # Inject the managed restaurant ID and branch ID for manager context mapping
-        from config.admin_utils import get_managed_restaurant, get_managed_branch
-        managed = get_managed_restaurant(user)
-        token['restaurant_id'] = managed.id if managed else None
-        
-        managed_br = get_managed_branch(user)
-        token['branch_id'] = managed_br.id if managed_br else None
-        
-        return token
+        return stamp_token_claims(token, user)
+
+
+from rest_framework_simplejwt.serializers import TokenRefreshSerializer
+
+
+class HardenedTokenRefreshSerializer(TokenRefreshSerializer):
+    def validate(self, attrs):
+        from config.jwt_auth import validate_token_against_user_state
+        refresh = self.token_class(attrs['refresh'])
+        user_id = refresh.get('user_id')
+        if user_id is not None:
+            user = User.objects.filter(pk=user_id).first()
+            if not user:
+                from rest_framework_simplejwt.exceptions import InvalidToken
+                raise InvalidToken('User matching refresh token no longer exists.')
+            validate_token_against_user_state(refresh, user)
+        return super().validate(attrs)
 
 

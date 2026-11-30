@@ -7,7 +7,10 @@ base_url = "https://restaurant-app-web.onrender.com"
 
 def login():
     url = f"{base_url}/api/auth/login/"
-    payload = {"username": "admin", "password": "admin123"}
+    payload = {
+        "username": os.environ.get("E2E_ADMIN_USERNAME", "admin"),
+        "password": os.environ.get("E2E_ADMIN_PASSWORD", ""),
+    }
     try:
         res = requests.post(url, json=payload)
         if res.status_code == 200:

@@ -63,10 +63,8 @@ class APIAuditMiddleware:
                 model_name = path_parts[1].capitalize() if len(path_parts) > 1 else 'API'
                 object_id = path_parts[-1] if path_parts[-1].isdigit() else None
 
-                ip_address = (
-                    request.META.get('HTTP_X_FORWARDED_FOR', '').split(',')[0].strip() or
-                    request.META.get('REMOTE_ADDR')
-                )
+                from config.throttles import trusted_client_ip
+                ip_address = trusted_client_ip(request) or None
 
                 AdminAuditLog.objects.create(
                     user=request.user,

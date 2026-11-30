@@ -924,19 +924,28 @@ class RestaurantMediaPostViewSet(viewsets.ModelViewSet):
         ).all()
 
         user = self.request.user
-        managed_restaurant, _ = self._resolve_user_manager_scope(user)
-        is_staff_or_super = user.is_authenticated and (user.is_superuser or user.is_staff or managed_restaurant is not None)
+        managed_restaurant, managed_branch = self._resolve_user_manager_scope(user)
+        is_super = bool(user and user.is_authenticated and user.is_superuser)
+        has_tenant = bool(user and user.is_authenticated and managed_restaurant is not None)
 
         include_inactive = self.request.query_params.get('include_inactive', '').lower() == 'true'
 
-        # For staff/superadmin performing detail actions (update, delete, retrieve), do NOT filter by is_active so managers can update/delete inactive posts!
-        if getattr(self, 'action', None) in ['retrieve', 'update', 'partial_update', 'destroy'] and is_staff_or_super:
-            return queryset
+        # Detail actions: superuser sees all; bound managers see their own restaurant's posts (including drafts)
+        # plus active posts so update()/destroy() reach explicit 403 ownership enforcement;
+        # unassigned is_staff or public callers only see active posts.
+        if getattr(self, 'action', None) in ['retrieve', 'update', 'partial_update', 'destroy']:
+            if is_super:
+                return queryset
+            if has_tenant:
+                return queryset.filter(Q(restaurant=managed_restaurant) | Q(is_active=True, restaurant__is_active=True))
+            return queryset.filter(is_active=True, restaurant__is_active=True)
 
-        if not (is_staff_or_super and include_inactive):
-            queryset = queryset.filter(is_active=True, restaurant__is_active=True)
-        elif not user.is_superuser and managed_restaurant:
+        if is_super and include_inactive:
+            pass
+        elif has_tenant and include_inactive:
             queryset = queryset.filter(restaurant=managed_restaurant)
+        else:
+            queryset = queryset.filter(is_active=True, restaurant__is_active=True)
 
         restaurant_id = self.request.query_params.get('restaurant_id')
         if restaurant_id:
@@ -991,7 +1000,7 @@ class RestaurantMediaPostViewSet(viewsets.ModelViewSet):
     def create(self, request, *args, **kwargs):
         user = request.user
         managed_restaurant, managed_branch = self._resolve_user_manager_scope(user)
-        if not (user.is_superuser or user.is_staff or managed_restaurant is not None):
+        if not user.is_superuser and managed_restaurant is None:
             return Response(
                 {"detail": "Only admins and branch managers can create media posts."},
                 status=status.HTTP_403_FORBIDDEN
@@ -1020,6 +1029,16 @@ class RestaurantMediaPostViewSet(viewsets.ModelViewSet):
         elif 'restaurant' not in data:
             return Response({"restaurant": ["This field is required."]}, status=status.HTTP_400_BAD_REQUEST)
 
+        # Verify linked_menu_item belongs to target restaurant (prevent cross-brand tagging)
+        if data.get('linked_menu_item'):
+            from .models import MenuItem
+            linked_item = MenuItem.objects.select_related('category__restaurant').filter(pk=data['linked_menu_item']).first()
+            if not linked_item or str(linked_item.category.restaurant_id) != str(data['restaurant']):
+                return Response(
+                    {"linked_menu_item": ["Tagged menu item does not belong to this restaurant brand."]},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
         # Handle media upload or direct URL
         media_file = request.FILES.get('media_file') or request.FILES.get('video') or request.FILES.get('file')
         direct_url = data.get('media_url', '')
@@ -1032,6 +1051,7 @@ class RestaurantMediaPostViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        from django.conf import settings as dj_settings
         from .media_service import handle_media_upload_or_url, purge_overflow_media_posts
         try:
             media_info = handle_media_upload_or_url(
@@ -1048,7 +1068,7 @@ class RestaurantMediaPostViewSet(viewsets.ModelViewSet):
             )
         except Exception as e:
             logger.exception(f"Unexpected error processing media upload: {e}")
-            msg = f"Upload failed: {str(e)}"
+            msg = f"Upload failed: {str(e)}" if dj_settings.DEBUG else "Media upload failed. Please try again with a valid image or MP4 video."
             return Response(
                 {"success": False, "error": msg, "message": msg},
                 status=status.HTTP_400_BAD_REQUEST
@@ -1079,16 +1099,21 @@ class RestaurantMediaPostViewSet(viewsets.ModelViewSet):
         instance = self.get_object()
         user = request.user
 
-        # Enforce tenant ownership
-        managed_restaurant, _ = self._resolve_user_manager_scope(user)
-        if not (user.is_superuser or user.is_staff or managed_restaurant is not None):
+        # Enforce strict tenant/branch ownership (fail closed for unassigned staff)
+        managed_restaurant, managed_branch = self._resolve_user_manager_scope(user)
+        if not user.is_superuser and managed_restaurant is None:
             return Response(
                 {"detail": "You do not have permission to modify posts."},
                 status=status.HTTP_403_FORBIDDEN
             )
-        if not user.is_superuser and managed_restaurant and instance.restaurant != managed_restaurant:
+        if not user.is_superuser and instance.restaurant != managed_restaurant:
             return Response(
                 {"detail": "You do not have permission to modify posts for another restaurant."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        if not user.is_superuser and managed_branch and instance.branch_id and instance.branch_id != managed_branch.id:
+            return Response(
+                {"detail": "You do not have permission to modify posts for another branch."},
                 status=status.HTTP_403_FORBIDDEN
             )
 
@@ -1100,6 +1125,15 @@ class RestaurantMediaPostViewSet(viewsets.ModelViewSet):
             data['linked_menu_item'] = None
         if 'restaurant' in data and not user.is_superuser:
             data['restaurant'] = instance.restaurant.id
+        if data.get('linked_menu_item'):
+            from .models import MenuItem
+            target_rest_id = data.get('restaurant', instance.restaurant_id)
+            linked_item = MenuItem.objects.select_related('category__restaurant').filter(pk=data['linked_menu_item']).first()
+            if not linked_item or str(linked_item.category.restaurant_id) != str(target_rest_id):
+                return Response(
+                    {"linked_menu_item": ["Tagged menu item does not belong to this restaurant brand."]},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
         serializer = self.get_serializer(instance, data=data, partial=partial)
         serializer.is_valid(raise_exception=True)
@@ -1110,15 +1144,20 @@ class RestaurantMediaPostViewSet(viewsets.ModelViewSet):
         instance = self.get_object()
         user = request.user
 
-        managed_restaurant, _ = self._resolve_user_manager_scope(user)
-        if not (user.is_superuser or user.is_staff or managed_restaurant is not None):
+        managed_restaurant, managed_branch = self._resolve_user_manager_scope(user)
+        if not user.is_superuser and managed_restaurant is None:
             return Response(
                 {"detail": "You do not have permission to delete posts."},
                 status=status.HTTP_403_FORBIDDEN
             )
-        if not user.is_superuser and managed_restaurant and instance.restaurant != managed_restaurant:
+        if not user.is_superuser and instance.restaurant != managed_restaurant:
             return Response(
                 {"detail": "You do not have permission to delete posts for another restaurant."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        if not user.is_superuser and managed_branch and instance.branch_id and instance.branch_id != managed_branch.id:
+            return Response(
+                {"detail": "You do not have permission to delete posts for another branch."},
                 status=status.HTTP_403_FORBIDDEN
             )
 

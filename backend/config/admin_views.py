@@ -12,13 +12,15 @@ from datetime import timedelta
 from orders.models import Order
 from restaurants.models import Restaurant
 import traceback
-from django.http import HttpResponse
+from django.http import HttpResponse, HttpResponseForbidden
 import logging
 
 logger = logging.getLogger('django')
 
 @staff_member_required
 def platform_analytics(request):
+    if not request.user.is_superuser:
+        return HttpResponseForbidden("Superuser access is required for platform-wide analytics.")
     try:
         today = timezone.now().date()
         last_7 = today - timedelta(days=7)

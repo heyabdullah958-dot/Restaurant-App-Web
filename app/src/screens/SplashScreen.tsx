@@ -70,11 +70,11 @@ export default function SplashScreen({ navigation }: { navigation: any }) {
           navigation.replace('Onboarding');
         }
       } catch (navErr) {
-        console.warn('[SplashScreen] Navigation error:', navErr);
+        if (__DEV__) console.warn('[SplashScreen] Navigation error:', navErr);
         try {
           navigation.navigate('Main');
         } catch (fallbackErr) {
-          console.error('[SplashScreen] Fatal fallback navigation error:', fallbackErr);
+          if (__DEV__) console.error('[SplashScreen] Fatal fallback navigation error:', fallbackErr);
         }
       }
     };

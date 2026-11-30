@@ -32,9 +32,6 @@ urlpatterns = [
 
     path('health/', health_check, name='health_check'),
     path('api/health/', health_check, name='api_health_check'),
-    path('api/db-debug/', db_debug, name='db_debug'),
-    path('api/seed/', trigger_seed, name='trigger_seed'),
-    path('api/init-db/', init_db, name='init_db'),
 
     # Direct search & v1 aliases (AllowAny)
     path('api/v1/search/popular-tags/', PopularTagsView.as_view(), name='v1_popular_tags'),
@@ -55,6 +52,11 @@ urlpatterns = [
 ]
 
 
-# BUG-17 FIX: Serve media files in development
+# BUG-17 FIX: Serve media files & dev-only diagnostic routes in DEBUG mode strictly
 if settings.DEBUG:
+    urlpatterns += [
+        path('api/db-debug/', db_debug, name='db_debug'),
+        path('api/seed/', trigger_seed, name='trigger_seed'),
+        path('api/init-db/', init_db, name='init_db'),
+    ]
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

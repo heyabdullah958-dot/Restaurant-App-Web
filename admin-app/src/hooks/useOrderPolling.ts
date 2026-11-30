@@ -18,7 +18,7 @@ export const useOrderPolling = (intervalMs: number = 15000) => {
     try {
       await dispatch(fetchOrdersThunk({ isRefresh: true, silent: true }));
     } catch (err) {
-      console.warn('Order polling fetch failed:', err);
+      if (__DEV__) console.warn('Order polling fetch failed:', err);
     }
   }, [dispatch, isAuthenticated]);
 

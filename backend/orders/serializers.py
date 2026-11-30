@@ -278,8 +278,11 @@ class OrderCreateSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(f"Promo code '{coupon.code}' is only valid for {coupon.restaurant.name}.")
 
             branch = attrs.get('branch')
-            if coupon.branch and branch and coupon.branch != branch:
+            if coupon.branch and coupon.branch != branch:
                 raise serializers.ValidationError(f"Promo code '{coupon.code}' is only valid for branch '{coupon.branch.name}'.")
+
+            if getattr(coupon, 'is_dine_in_only', False) and ord_type_val != 'DINE_IN':
+                raise serializers.ValidationError(f"Promo code '{coupon.code}' is valid for Dine-In orders only.")
 
             min_sub = coupon.min_subtotal or 0
             if subtotal < min_sub:
@@ -528,23 +531,26 @@ class OrderCreateSerializer(serializers.ModelSerializer):
                     order=order
                 )
 
-            # Record FlashDealRedemption if active flash deals apply
-            try:
+            # Atomically enforce max_orders and record FlashDealRedemption if active flash deals apply
+            if applied_flash_deals:
+                from promotions.models import FlashDeal as FlashDealModel
                 claimed_deal_ids = set()
                 for deal_rec in applied_flash_deals:
                     d_id = deal_rec['deal_id']
                     if d_id not in claimed_deal_ids:
                         claimed_deal_ids.add(d_id)
-                        deal_obj = FlashDeal.objects.filter(id=d_id).first()
-                        if deal_obj:
-                            FlashDealRedemption.objects.create(
-                                flash_deal=deal_obj,
-                                order=order,
-                                user=user if user and not user.is_guest else None,
-                                discount_applied=Decimal(str(deal_rec['discount_amount']))
-                            )
-            except Exception as e:
-                logger.warning(f"[FLASH DEAL REDEMPTION LOGGING ERROR]: {e}")
+                        deal_obj = FlashDealModel.objects.select_for_update().filter(id=d_id, is_active=True).first()
+                        if not deal_obj or not deal_obj.is_currently_active():
+                            raise serializers.ValidationError("Selected flash deal is no longer available.")
+                        if deal_obj.max_orders > 0 and deal_obj.current_redemption_count() >= deal_obj.max_orders:
+                            raise serializers.ValidationError(f"Flash deal '{deal_obj.title}' has reached its maximum redemption limit.")
+                        FlashDealModel.objects.filter(pk=deal_obj.pk).update(orders_used=F('orders_used') + 1)
+                        FlashDealRedemption.objects.create(
+                            flash_deal=deal_obj,
+                            order=order,
+                            user=user if user and not user.is_guest else None,
+                            discount_applied=Decimal(str(deal_rec['discount_amount']))
+                        )
 
             # Deduct loyalty points if redeemed (Strict Concurrency Check)
             if user and not user.is_guest and actual_pts_redeemed > 0:
@@ -565,24 +571,8 @@ class OrderCreateSerializer(serializers.ModelSerializer):
                     description=f"Redeemed on Order #{order.id}"
                 )
 
-            # Calculate and award earned loyalty points if configured
-            ratio = getattr(restaurant, 'loyalty_points_ratio', 100)
-            if ratio and ratio > 0 and user and not user.is_guest:
-                earned_points = int(subtotal // ratio)
-                if earned_points > 0:
-                    from django.contrib.auth import get_user_model
-                    User = get_user_model()
-                    User.objects.filter(pk=user.pk).update(
-                        loyalty_points=F('loyalty_points') + earned_points
-                    )
-                    from users.models import LoyaltyTransaction
-                    LoyaltyTransaction.objects.create(
-                        user=user,
-                        order=order,
-                        points=earned_points,
-                        transaction_type='earned',
-                        description=f"Points earned on Order #{order.id} (Ratio: 1 point per Rs. {ratio})"
-                    )
+            # Loyalty points are earned idempotently upon order delivery (Order.save -> status='delivered')
+            # to prevent cancel-after-redeem loyalty point farming (G2-C).
 
             # Auto-assign branch if not provided
             if not order.branch:
@@ -765,10 +755,8 @@ class OrderDetailSerializer(serializers.ModelSerializer):
     branch_phone = serializers.SerializerMethodField()
     rider = BranchRiderSerializer(read_only=True)
     rider_id = serializers.PrimaryKeyRelatedField(
-        queryset=BranchRider.objects.all(),
         source='rider',
-        required=False,
-        allow_null=True
+        read_only=True
     )
     status_label = serializers.SerializerMethodField()
     has_reviewed = serializers.SerializerMethodField()
@@ -797,6 +785,9 @@ class OrderDetailSerializer(serializers.ModelSerializer):
         read_only_fields = (
             'id', 'display_order_id', 'tracking_token', 'restaurant', 'restaurant_name', 'restaurant_logo',
             'branch', 'branch_id', 'branch_name', 'branch_address', 'branch_phone',
+            'rider', 'rider_id',
+            'guest_name', 'guest_phone', 'order_type', 'table_number',
+            'delivery_address', 'delivery_lat', 'delivery_lng', 'special_instructions',
             'status_label',
             'subtotal', 'items_subtotal', 'delivery_fee', 'discount',
             'flash_discount', 'loyalty_discount', 'coupon_discount', 'total',

@@ -122,7 +122,7 @@ export const NewOrderAlertOverlay = () => {
         await ka.activateKeepAwakeAsync('new-order-alert');
       }
     } catch (e) {
-      console.warn('[NewOrderAlertOverlay] Keep-awake activation notice:', e);
+      if (__DEV__) console.warn('[NewOrderAlertOverlay] Keep-awake activation notice:', e);
     }
 
     // 2. Continuous Vibration Haptics on Native
@@ -161,7 +161,7 @@ export const NewOrderAlertOverlay = () => {
 
       // Native Mobile (Android / iOS): Visual and continuous haptic vibration alerts are active
     } catch (err) {
-      console.warn('[NewOrderAlertOverlay] Alert notice (visual and vibration active):', err);
+      if (__DEV__) console.warn('[NewOrderAlertOverlay] Alert notice (visual and vibration active):', err);
     }
   };
 
@@ -180,7 +180,7 @@ export const NewOrderAlertOverlay = () => {
         ka.deactivateKeepAwake('new-order-alert');
       }
     } catch (e) {
-      console.warn('[NewOrderAlertOverlay] Keep-awake deactivation notice:', e);
+      if (__DEV__) console.warn('[NewOrderAlertOverlay] Keep-awake deactivation notice:', e);
     }
 
     // 3. HTML5 Audio release (Web)
@@ -257,7 +257,7 @@ export const NewOrderAlertOverlay = () => {
         setCurrentIndex(Math.max(0, pendingOrders.length - 2));
       }
     } catch (err: any) {
-      console.warn('Notice when accepting order from alert overlay:', err);
+      if (__DEV__) console.warn('Notice when accepting order from alert overlay:', err);
       // Concurrency/Staleness protection: If another manager accepted or order was cancelled, clear it from queue
       alertService.removeOrder(currentOrder.id);
     } finally {

@@ -26,7 +26,9 @@ interface SidebarProps {
 
 export const Sidebar: React.FC<SidebarProps> = ({ isOpen, setIsOpen }) => {
   const ADMIN_BUILD_VER = '1.0.9';
-  console.log('[Sidebar] Build Version:', ADMIN_BUILD_VER);
+  if (import.meta.env.DEV) {
+    console.log('[Sidebar] Build Version:', ADMIN_BUILD_VER);
+  }
   const { user, activeView, setView, logout, restaurants, selectedBrandId, setSelectedBrand, showToast, updateUser } = useAdmin();
 
   const [showPassModal, setShowPassModal] = React.useState(false);

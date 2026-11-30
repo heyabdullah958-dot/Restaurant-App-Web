@@ -2,6 +2,156 @@
 
 ## Resolved Bugs Log
 
+### Bug #48: Phase 33 End-to-End Order Lifecycle, Pickup/Tracking State Isolation, Active Bottom Tab Icon Collapse, Review Persistence, Math Breakdown & Fomo Branding (Resolved 2026-11-25)
+- **Symptoms:**
+  - Manager App (`admin-app/`) active bottom tab rendered as a solid orange circle without its vector icon on Android Expo Go (repeat of Phase 30 Item #10).
+  - Customer App (`app/`) Self-Pickup orders rendered `"Pickup Outlet Information"` with the customer's home street address, still passed/saved customer address during checkout, showed Delivery wording/steps on confirmation & checkout, and displayed `COD` instead of `PAY AT COUNTER`.
+  - Navigating between orders on `TrackingScreen` leaked high-water-mark step progress (`maxStepRef`) and flashed stale `#135 / Restaurant` state during initial load.
+  - Delivered & reviewed orders remained clickable (`★ Rate`) instead of showing `Rated`, unrated Home banner showed numeric `#id`, and `"Order Picked Up!"` notification toasts fired repeatedly.
+  - Item `special_notes` duplicated `selected_options` strings; Flash/Loyalty discount math wasn't broken out cleanly while `CheckoutScreen` flashed `Rs. 0.00` during order submit; Home cover banners used unflattened PNGs and `AuthScreen` header clipped under Android status bar; `"Get A Fomo"` appeared instead of `"Fomo"` and Jushh PK/other savory items carried demo/non-halal options.
+- **Root Cause & Permanent Fix:**
+  - **Bottom Tab Icon (`admin-app/src/navigation/AppNavigator.tsx`)**: `@react-navigation/bottom-tabs` v7 clamps Android `wrapperMaterial` to `24×24px`; `tabIconPill` `paddingHorizontal: 16` reduced inner width to `24 - 32 = 0px`. Added `tabBarIconStyle: { width: 56, height: 32 }`, fixed pill size (`width: 52, height: 30, borderRadius: 15, paddingHorizontal: 0`), explicit active icon tint (`#FFFFFF` / amber accent), and `includeFontPadding: false`.
+  - **Pickup & Order Lifecycle (`backend/`, `app/`, `admin/`)**: `OrderCreateSerializer.create()` now enforces `{branch.name} Branch — {branch.address}` for `PICKUP`/`TAKEAWAY` and exposes `branch_id`, `branch_name`, `branch_address`, `branch_phone`, `has_reviewed`, `review_rating`, `review_comment`, `restaurant_name`, `restaurant_logo`, and reconciled breakdown fields (`items_subtotal`, `flash_discount`, `loyalty_discount`, `coupon_discount`) while preserving DB `subtotal`/`discount` invariants. Updated Checkout (`submittedSnapshot`, `getCleanSpecialNotes`, Pickup copy), OrderConfirmation, Tracking (per-order `maxStepByOrderRef` & `lastTrackedStatusByOrderRef` maps, `isInitialFetching` skeleton guard, review persistence, `status_key` toast dedupe, centered oscillating scooter hero), Home, Orders, Auth (`SafeAreaView`), Manager App (silent polling, 11-digit PK rider phone validation), and Web Admin (`OrderManagement.tsx`, `AdminContext.tsx`).
+  - **Universal Halal Add-Ons & `"Fomo"` Branding**: Rewrote `seed_menu_options.py` with category-aware halal add-ons across all 4 active brands (`Blue`, `Fomo`, `Jushh PK`, `Tandoori Stop`), renamed `"Get A Fomo"` -> `"Fomo"` across DB/seeders/apps/Web Admin/static legal HTML (`slug='getafomo'` preserved), and deployed to Heroku & Cloudflare Pages.
+
+### Bug #47: Customer App Map Tile Watermark, Branch Routing Desync, Auth/Checkout Launch Leaks & Play Store Legal Compliance (Resolved 2026-11-25)
+- **Severity**: High / Map Rendering, Navigation Accuracy & Google Play Pre-Launch Blockers
+- **Status**: FIXED
+- **Reported In**: Phase 32-B — Customer App (`app/`) Map Tile & Branch Navigation Fix, Auth & COD-Only Launch Cleanup, and Google Play Store Pre-Launch Rejection Remediation
+- **Symptoms**:
+  - Store locator map rendered `"API KEY REQUIRED — carto.com/basemaps/apikey"` across all tiles without falling back to Esri or OpenStreetMap.
+  - Tapping `"Order Now"` on `"Jushh PK — Lake City Branch"` opened `RestaurantScreen` with `"DHA Phase 1"` selected, flashed stale rating/description (`4.6 (412+)` -> `4.5 (180+)`), and reverted to `"DHA Phase 1"` on Checkout.
+  - `AuthScreen` showed a duplicate orange chicken icon above `getfood_logo.png`, read `"3 premium dining spots"` instead of `4`, clipped the wrapped Sign Up phone placeholder, and exposed a dummy `__DEV__` Phone OTP tab (`1234`).
+  - `CheckoutScreen` exposed broken Stripe (`NameError: name 'stripe' is not defined` in backend) and South African PayFast sandbox options.
+  - `RestaurantScreen` had an unwired Share & dead Heart button; `ProfileScreen` had `"Coming Soon"` alerts on Avatar camera and Live Chat, non-persisting notification switches, `foodsphere-admin.pages.dev` URLs, and hardcoded `v1.0.4`.
+  - Public legal URLs had legacy `"FoodSphere"` branding, `Admin HQ` `/` link, and lacked a standalone static `delete-account.html` page for Google Play Console compliance.
+- **Root Cause**:
+  - CartoDB returned HTTP `200 image/png` watermark images (`tileload` fired, preventing `tileerror` and clearing the 6s watchdog).
+  - `MapScreen.tsx` navigated only with `{ slug }`, `cartSlice` did not store `selectedBranchId`, and `RestaurantScreen.tsx` bypassed `state.restaurant.restaurants` until full categories arrived, falling back to stale `FALLBACK_RESTAURANTS`.
+  - Shadowed `from django.conf import settings` inside `CreatePayFastPaymentView.post`'s `except` block raised `UnboundLocalError` when accessing `settings` at the top of `post()`.
+- **Fix Applied**:
+  - **Map, Branch Sync & Flicker (`app/`)**: Switched `MapScreen.tsx` `TILE_PROVIDERS` to Esri World Street Map (Tier 0), OpenStreetMap (Tier 1), and Esri World Topo Map (Tier 2); propagated `numericBranchId` + `branchName` from both WebView popup and bottom sheet through `App.tsx`, `RestaurantScreen.tsx`, `cartSlice.ts` (`selectedBranchId` with same-restaurant cart safety guard), and `CheckoutScreen.tsx`; hydrated header metadata immediately from live Redux list and synced `fallbackData.ts` across all 4 active brands.
+  - **Auth & UI Polish (`app/`)**: Removed dummy Phone OTP stub, duplicate `getfood_icon.png` badge, dead `heart-outline` button, Avatar/Live Chat `"Coming Soon"` alerts, and non-persisting Notification toggles modal; wired `Share.share`, `Linking.openSettings()`, dynamic active brand count (`4`), single-line phone placeholder, `SUPPORT_HOTLINE_*` / `SUPPORT_EMAIL` constants, and dynamic `Constants.expoConfig?.version`.
+  - **Payments COD Lock (`app/`, `backend/`)**: Locked `CheckoutScreen` to Cash on Delivery (COD) only; returned HTTP `503` JSON from Stripe create/confirm (`NameError` eliminated) and PayFast sandbox/default merchant ID in `backend/payments/views.py`; removed shadowed `settings` import; added 5 tests in `backend/payments/tests.py`.
+  - **Play Store Compliance & Bump (`admin/public/`, `app/`, docs)**: Created `admin/public/delete-account.html`, removed `"FoodSphere"` / Admin `/` links / old emails across `privacy-policy.html`, `terms-of-service.html`, `LegalScreen.tsx`, `DEPLOYMENT_GUIDE.md`, and `GOOGLE_SIGNIN_SETUP.md`, unified links to `https://admin.getfoodpk.com/...` + `support@getfoodpk.com`, and bumped `app/app.json` to `1.0.7` (`versionCode: 10`).
+- **Verification Evidence**:
+  - `app/`: `npx tsc --noEmit` -> `0` errors; `npx expo-doctor` -> `20/21` (known SDK 57 upstream patch-version notice intentionally preserved).
+  - `admin/`: `npm run build` -> built cleanly (`4.14s`), `0` `"FoodSphere"` matches in `dist/*.html`.
+  - `backend/`: `manage.py check` -> `0 silenced`; `manage.py test payments users.tests orders.tests` -> **`29/29` passed (`OK`)**.
+  - **Live Cloudflare (`admin.getfoodpk.com`)**: `privacy-policy`, `terms-of-service`, and `delete-account` all verified `HTTP 200` static HTML (zero SPA shell, zero `"FoodSphere"`).
+  - **Live Heroku (`getfoodpk` / commit `377cadd` -> `b4c6ff8`)**: `POST /api/payments/stripe/create/`, `/stripe/confirm/`, and `/payfast/create/` all return `HTTP 503` JSON; `POST /api/payments/cod/confirm/` (`400 order_id is required`) and `GET /api/restaurants/` (`200`, all 4 active brands) verified live.
+
+### Bug #46: Manager App ("GetFood Partner") Full Video Audit — Riders Visibility, Route Shadowing, Hardcoded Metrics, Legacy Branding, Contrast & CRUD Gaps (Resolved 2026-11-23)
+- **Severity**: High / Full-Stack Functionality, Branding, UI Contrast & Operational Gaps
+- **Status**: FIXED
+- **Reported In**: Phase 30 — Comprehensive Manager App ("GetFood Partner") Full Audit, Riders Visibility Fix, UI/UX Polish & Zero-Defect Handover
+- **Symptoms & Root Causes Diagnosed**:
+  - **Riders Visibility & Scoping**: `AdminBranchRiderViewSet` inherited default `PAGE_SIZE = 20` pagination while `fetchRiders` did not paginate, brand managers (`branchId=null`) fell back to hardcoded `branch: 1`, 6s polling flickered loading spinners, and riders lacked `restaurant_id`/`restaurant_name` brand counts or scope/filter-aware empty copy.
+  - **URL Shadowing (`POST /api/admin/branches/`)**: `backend/users/urls.py` registered legacy `AdminBranchListView`, shadowing `restaurants/urls.py`'s `AdminBranchViewSet` with HTTP `405`.
+  - **Workspace Metrics, `View All` & Tab Bar Contrast**: `BranchDashboardScreen` hardcoded `'4.8 / 5.0'` & `'20-30 mins'` contradicting 0 reviews, `View All` lacked `targetTab`/`navNonce` (staying on `'cancelled'`), and light-mode bottom tab icons disappeared into the pill (`activeTabBg` / `activeTabIcon` collision).
+  - **HQ Ranking, Collision, `More` Navigation & Counter**: `PlatformAnalyticsView` returned unsorted breakdown, `Customer Feedback & Ratings` collided with `0 Verified Reviews`, `More (6)` miscounted `7` modules, sub-screens lacked `< Back` headers, and HQ lacked a Global Live Orders tab/filters.
+  - **Media, Contrast, Labels, Validation & CRUD**: `MediaTypeOptions.Images` emitted deprecation banners, `removeClippedSubviews` clipped stock thumbs, Unsplash reel URLs showed blank black boxes, Reel cards showed `1-Tap Buy` instead of `Tagged Item`, `Lake City` chip contrast in Flash Deals was illegible, `New Loyalty Points Balance` allowed `-`/non-digits, and Manager CRUD (`PATCH`/`DELETE` w/ `dineatblue` parity), CRM Order/Loyalty drill-down, Promo limits/Edit `is_active` preservation, Brand logo/branch controls, and Login eye toggle were missing or incomplete.
+  - **Security/Resilience Extras**: Unicode `.isdigit()` (`'²'`) raised `ValueError` HTTP 500s across query/body int parsers; 5 `AnonRateThrottle` classes shared one `'anon'` scope; duplicate permissions in `admin-app/app.json` and 5 SDK 57 patch pins flagged `expo-doctor` (`20/21`).
+- **Fix Applied**:
+  - **Backend (`backend/`)**: Removed `users/urls.py` shadowing route & exposed `restaurant_id`/`restaurant_name` on `BranchSerializer`; set `pagination_class = None` on `AdminBranchRiderViewSet`/`AdminBranchViewSet` & enabled brand-manager rider creation (`restaurants/views.py`); added `AdminManagerDetailView` (`GET/PATCH/DELETE` w/ JWT token revocation & 409 FK guard) + `dineatblue` parity (`users/admin_views.py`); added `Order.dispatched_at`/`delivered_at` (`0018`) & real `verified_rating`/`avg_delivery_minutes` (`config/analytics_views.py`, `orders/models.py`); added `recipient_count`/`target_label` in `SendNotificationView` (`notification_views.py`); expanded `AdminCustomerDetailView.orders` & ASCII integer loyalty checks; added `OrderListCreateView` HQ `?status=`/`?order_type=`/`?search=` filters; added Cloudinary frame-0 video poster builder & serializer fallback (`media_service.py`, `serializers.py`); cleaned branding strings (`@getfoodpk.com`, `'Blue'`, `'GetFood Partner'`); isolated `AnonRateThrottle` scopes (`throttles.py`); expanded `orders/test_phase30_audit.py` to `19` tests (`test_01`–`test_19`).
+  - **Manager App (`admin-app/`)**: Upgraded `AppNavigator.tsx` & `theme.ts` (5th HQ `Orders` tab, dynamic `More (7)`, `< Back` headers on all 7 sub-screens, high-contrast `#FFFFFF` on `#EA580C` active pill, `useSafeAreaInsets`); updated all primary & `More` screens (`LoginScreen`, `BranchDashboard`, `SuperDashboard`, `OrderManagement`, `MenuManagement`, `RiderManagement`, `NotificationCenter`, `DineInPostManagement`, `CustomerManagement`, `PromoManagement`, `FlashDealManagement`, `ManagerManagement`, `TenantManagement`) plus Redux slices & `api.ts`; deduplicated `app.json` permissions and added `expo.install.exclude` to `package.json`.
+  - **Customer App (`app/`) & Web Admin (`admin/`)**: Updated `NotificationCenter.tsx`, `FlashDealManagement.tsx`, `admin/src/services/api.ts` (`dineatblue`), `FlashDealsScreen.tsx`, and `HomeScreen.tsx` for full `PICKUP` & broadcast parity.
+- **Verification Evidence**:
+  - `backend`: `manage.py check` -> `0 silenced`; `makemigrations --check --dry-run` -> `No changes detected`; `manage.py test orders.test_phase30_audit orders.test_pickup_lifecycle orders.test_step1_optimizations users.tests tests.test_security_audit_phase1 test_tier1_remediation_suite` -> **`64/64` passed (`OK`)**.
+  - `admin-app`: `npx tsc --noEmit` -> `0` errors; `npx expo-doctor` -> **`21/21` checks passed**; legacy/deprecation grep -> `0` matches; `impeccable detect --json` -> `[]`.
+  - `app` & `admin`: `npx tsc --noEmit` -> `0` errors; `admin` `npm run build` -> built in `5.49s` (`0` errors).
+  - Live Heroku `v118` (`bf3dd63`): Verified Riders CRUD visibility, Branch `POST` (`201`), Manager `PATCH`/`DELETE` + `dineatblue` parity, Platform & Restaurant Analytics KPIs, CRM drill-down & negative loyalty `400`, HQ Orders filters, notification validation, and Cloudinary reel posters (all temporary records deleted cleanly afterward).
+
+### Bug #45: Pickup Order 1-Step Collapse, Delivery-Worded Notifications & Misleading Manager Labels (Resolved 2026-11-21)
+- **Severity**: High / Fulfillment Lifecycle & Customer UX Mismatch
+- **Status**: FIXED
+- **Reported In**: Phase 29 — Fix Pickup Order 2-Step Lifecycle ("Ready for Pickup" -> "Picked Up") & Pickup-Aware UI/Notifications
+- **Symptoms**:
+  - In Manager Mobile App (`admin-app`), `PICKUP` orders in `Preparing` stage only offered `Mark Ready / Pickup`, immediately transitioning directly to `delivered` (`Completed`) and moving straight out of the `Active` tab without stopping at `Ready for Pickup`.
+  - Manager App order cards displayed `"Delivery Address:"` above pickup counter text (e.g., `"Counter Pickup - DHA Phase 1"`), showed `"Delivered"` on the completed tab, and could trigger `"No Rider Assigned"` warnings on `out_for_delivery` pickup orders.
+  - Customer Mobile App (`app`) emitted `"🛵 Your Order is On Its Way!"` / `"🎉 Order Delivered!"` in-app toasts and backend FCM push notifications ignored `order_type`, sending delivery/rider wording for `PICKUP` orders.
+  - Web Admin HQ (`admin/`) dropped `order_type`, `display_order_id`, and `table_number` inside `mapApiOrder()`, forcing all orders into Delivery/Rider flows.
+- **Root Cause**:
+  - `OrderManagementScreen.tsx` (`admin-app`) branched `!isDelivery` straight from `preparing` to `delivered` and hardcoded delivery badge/address/rider UI strings.
+  - `TrackingScreen.tsx`, `inAppNotificationService.ts` (`app`), `notification_views.py`, and `OrderDetailView.update` (`backend`) omitted `order_type` (`PICKUP` / `TAKEAWAY` vs `DINE_IN` vs `DELIVERY`) checks when composing notification titles/bodies.
+  - `OrderDetailSerializer.validate` blocked cancelling any Stage-3 order (`out_for_delivery`), blocking customer no-show cancellations on ready pickup orders.
+  - `AdminContext.tsx` (`admin`) omitted `order_type` in `mapApiOrder()`, and `OrderManagement.tsx` omitted `'PICKUP'` / pickup Kanban transitions.
+- **Fix Applied**:
+  - **Backend (`backend/`)**: Added `Order.is_pickup_order` and `Order.get_contextual_status_display()` (`models.py`), exposed read-only `status_label` on `OrderListSerializer`, `AdminOrderListSerializer`, and `OrderDetailSerializer`, allowed Stage-3 cancellation for `PICKUP`/`TAKEAWAY` orders with reason while keeping `DELIVERY` locked (`serializers.py`), updated `send_out_for_delivery_push_notification`, `send_post_delivery_push_notification`, `OrderDetailView.update`, and branch new-order emails for contextual pickup/dine-in/delivery copy (`notification_views.py`, `views.py`), and added 6 automated tests in `orders/test_pickup_lifecycle.py`.
+  - **Manager App (`admin-app/`)**: Added optional `orderType` prop to `StatusBadge.tsx` (`🛍️ Ready for Pickup`, `✅ Picked Up`, `🍽️ Served`); split `PICKUP`/`TAKEAWAY` into a 2-step lifecycle (`🛍️ Mark Ready for Pickup` -> stays in `Active` with amber counter banner -> `✅ Mark Picked Up` -> moves to `Completed` tab), replaced `"Delivery Address:"` with `"Pickup Location:"` / `"Dine-In / Table:"`, suppressed Delivery-only rider warnings & Delivery Stage-3 Cancel button cleanly (`OrderManagementScreen.tsx`, `BranchDashboardScreen.tsx`).
+  - **Customer App (`app/`)**: Updated `TrackingScreen.tsx` status-change toasts & review prompt copy, guarded Rider Contact Card with `!isPickup`, and added pickup-aware notification messages across authenticated & guest polling in `inAppNotificationService.ts`.
+  - **Web Admin HQ (`admin/`)**: Updated `types.ts`, `api.ts`, `AdminContext.tsx` (`mapApiOrder` preserves `display_order_id`, `order_type`, `table_number`), `OrderManagement.tsx` (pickup badges, no Rider modal for non-delivery, counter-ready pill, mode-aware buttons/dropdown/archive badges), and `BranchDashboard.tsx`.
+- **Verification Evidence**:
+  - `backend/manage.py test orders.test_pickup_lifecycle orders.test_cash_register_api orders.tests -v 2`: 24/24 tests passing (`OK`), `manage.py check` 0 issues.
+  - `admin-app`: `npx tsc --noEmit` -> 0 errors.
+  - `app`: `npx tsc --noEmit` -> 0 errors.
+  - `admin`: `npm run build` -> Vite build succeeded cleanly (0 errors).
+
+### Bug #44: Manager App ("GetFood Partner") Reel Upload HTTP 500 `TypeError: cannot pickle '_io.BufferedRandom' object` (Resolved 2026-11-13)
+- **Severity**: High / Production Reel Upload Crash (> 2.5 MB Videos)
+- **Status**: FIXED
+- **Reported In**: Phase 27 — Fix Manager App ("GetFood Partner") Reel Upload HTTP 500 Error & Harden Backend Media / Serializer Pipeline
+- **Symptoms**:
+  - Uploading a Dine-In Reel video > 2.5 MB with a tagged menu item ("Chicken Corn Soup" under Blue) reached `99%` upload progress in `admin-app` and failed with `Upload Failed — Request failed with status code 500`.
+- **Root Cause**:
+  1. In Django, multipart file uploads exceeding `FILE_UPLOAD_MAX_MEMORY_SIZE` (`2.5 MB`) are streamed to disk as `TemporaryUploadedFile` wrapping `_io.BufferedRandom`. Calling `request.data.copy()` inside `RestaurantMediaPostViewSet.create` (and `.update` / `RestaurantReviewViewSet.create`) invoked `QueryDict.__deepcopy__()`, crashing Python with `TypeError: cannot pickle '_io.BufferedRandom' object` (HTTP 500).
+  2. `heroku/main` was still on commit `83540d3` (`2026-11-05`), so Phase 23's `media_service.py` chunked streaming fixes were not yet deployed to Heroku.
+  3. `cloudinary_public_id` in `RestaurantMediaPostSerializer` was in `read_only_fields`, dropping the value when set via `data` instead of `serializer.save(...)`, and `linked_menu_item` lacked cross-brand ownership validation.
+  4. `admin-app` (`DineInPostManagementScreen.tsx` & `sanitizeErrorMessage` in `api.ts`) did not extract `response.data.message` from `custom_exception_handler`.
+- **Fix Applied**:
+  1. Replaced `request.data.copy()` in `backend/restaurants/views.py` with safe scalar dictionary extraction excluding file handles (`not hasattr(v, 'read')`), added payload aliases and empty FK normalization, and passed `cloudinary_public_id` directly to `serializer.save(...)`.
+  2. Added cross-brand `linked_menu_item` ownership check in `RestaurantMediaPostSerializer.validate()`.
+  3. Passed `media_file.temporary_file_path()` to `cloudinary.uploader.upload_large()` in `backend/restaurants/media_service.py` when `TemporaryUploadedFile` is present.
+  4. Updated `admin-app/src/screens/placeholders/DineInPostManagementScreen.tsx` and `admin-app/src/services/api.ts` to extract `message`, `error`, `detail`, and field validation errors.
+- **Verification Evidence**:
+  - `backend/manage.py test restaurants.tests.test_dine_in_posts`: 8/8 tests passing (including `TemporaryUploadedFile` multipart regression & cross-brand 400 validation).
+  - `admin-app`: `npx tsc --noEmit` returned 0 errors.
+  - Deployed to Heroku v111 (`getfoodpk`); `heroku run python manage.py check` returned `0 silenced`.
+  - Live upload of 7.77 MB `4.mp4` tagged to `"Chicken Corn Soup"` (`id=179`) returned HTTP `201 Created` with Cloudinary video URL and `cloudinary_public_id`, appeared in public feed, and cleaned up with `DELETE` (204).
+- **Files Modified**:
+  - `backend/restaurants/views.py`
+  - `backend/restaurants/serializers.py`
+  - `backend/restaurants/media_service.py`
+  - `backend/restaurants/tests/test_dine_in_posts.py`
+  - `admin-app/src/screens/placeholders/DineInPostManagementScreen.tsx`
+  - `admin-app/src/services/api.ts`
+
+### Bug #43: Admin App Dine-In Reel 500 Upload Crash, Missing Progress Percentage, Inoperable Menu Tagging & Static Placeholders (Resolved 2026-11-06)
+- **Severity**: High / Admin App Core Creation Flow & Media Pipeline Stability
+- **Status**: FIXED
+- **Reported In**: Phase 23 — Fix Admin App Dine-In Reel Upload Pipeline, Progress Tracking, Brand-Specific Menu Tagging, and Dynamic Placeholders
+- **Symptoms**:
+  - Selecting a video in the "New Dine-In Reel" modal and pressing "Publish Reel" failed with `Upload Failed: Request failed with status code 500`.
+  - Video upload took an excessive amount of time before failing, with only a static spinner and zero progress percentage or visual progress bar.
+  - The "Tag Menu Item" field showed a static red badge `None (General Reel)` with zero dishes available to select.
+  - The Highlight Title placeholder hardcoded Dine At Blue dishes (`e.g. Sizzling Kunafa Prawns or Naan Pull`) when logged in as Jushh PK or Tandoori Stop.
+- **Root Cause**:
+  1. `media_service.py` was uploading videos synchronously with `eager` transformations, blocking the worker thread for 30–70s and exceeding Heroku's 30-second H12 request timeout.
+  2. The fallback handler in `media_service.py` attempted to save the already-consumed file stream (`seek(0)` missing) to `default_storage.save`, which in production is `MediaCloudinaryStorage`, raising `cloudinary.exceptions.BadRequest: Empty file` and returning HTTP 500.
+  3. `admin-app/src/services/api.ts` `createDineInPost` lacked an `onUploadProgress` hook to track percentage.
+  4. In `DineInPostManagementScreen.tsx`, `loadMenuCatalog` expected `res.data` to be an array or `res.data.categories`, but `RestaurantMenuView` returns `{ success: true, data: [...] }`. This caused `cats` to evaluate to `[]` and `menuItems` was permanently empty.
+  5. The title placeholder was hardcoded in `TextInput` without evaluating active brand context.
+- **Fix Applied**:
+  1. Updated `backend/restaurants/media_service.py` to use chunked streaming via `cloudinary.uploader.upload_large(media_file, resource_type='video', chunk_size=6000000, eager_async=True)` and rewound stream pointers with `seek(0)`.
+  2. Updated `backend/restaurants/views.py` to log full stack traces and return clean, structured HTTP 400 responses with exact error descriptions instead of raw 500 crashes.
+  3. Updated `admin-app/src/services/api.ts` to accept `onProgress?: (percent: number) => void` and wire Axios `onUploadProgress` calculating percentage. Also sanitized `Content-Type` from `AxiosHeaders` for FormData.
+  4. Fixed `loadMenuCatalog` in `DineInPostManagementScreen.tsx` to unpack `res.data?.data || res.data?.categories || res.data`.
+  5. Replaced the horizontal chip row with an interactive dish selection button/card and built a searchable dish picker modal filtered strictly by the active brand catalog.
+  6. Implemented dynamic contextual placeholders matching the active brand (Jushh PK, Tandoori Stop, Dine At Blue).
+  7. Added real-time visual progress bar and live status (`Uploading Reel: X%...` -> `Processing stream on Cloud CDN...`) in the submit action area.
+- **Verification Evidence**:
+  - `backend/manage.py test restaurants.tests.test_dine_in_posts`: 6/6 tests passing (100% OK).
+  - `npx tsc --noEmit` in `admin-app`: 0 errors.
+  - End-to-end integration test `scratch/test_dine_in_upload_e2e.py` passed 100%: 8.12 MB real video uploaded via chunked `upload_large` in 3.39 seconds, returning valid Cloudinary URL, and attaching linked dish details.
+- **Files Modified**:
+  - `backend/restaurants/media_service.py`
+  - `backend/restaurants/views.py`
+  - `admin-app/src/services/api.ts`
+  - `admin-app/src/screens/placeholders/DineInPostManagementScreen.tsx`
+
+---
+
+
 ### Bug #41: Header Logo Truncation, Color Swatch Misattribution & Mobile Header Flex Crowding (Resolved 2026-10-19)
 - **Severity**: High / Visual Brand Identity & Viewport Ergonomics
 - **Status**: FIXED
@@ -675,7 +825,7 @@
 - **Verification Evidence**: Executed 6-feature HQ suite (`test_hq_features_suite.py`) — `POST /api/admin/managers/create/` succeeded with `HTTP 201 Created` returning provisioned manager credentials.
 
 ### Bug #18: Localhost Staff Login Network Error (Resolved 2026-08-13)
-- **Symptom**: Clicking "Sign In" on `http://localhost:8082` with username `admin` and password `admin123` displayed a red `Network Error` banner.
+- **Symptom**: Clicking "Sign In" on `http://localhost:8082` with username `admin` and password `<REDACTED>` displayed a red `Network Error` banner.
 - **Root Cause**: `admin-app/src/services/api.ts` resolves `BASE_URL` to `http://localhost:8000/api` when `window.location.hostname` is `localhost`. The local Django REST API server on port 8000 was not running on the local host machine.
 - **Fix Applied**: Launched local Django API server on `http://localhost:8000/api` as a daemon background task (`python backend/manage.py runserver 0.0.0.0:8000`).
 - **Verification Evidence**:
@@ -1121,3 +1271,41 @@
 - **Verification Evidence**: Verified live on Android target via `live_screen_orders_guest.png`. Instant guest prompt confirmed.
 
 
+
+---
+
+### Bug #43 — Phase 25 End-to-End System Audit & Cross-Application Interlink Disconnections (AUD-01 through AUD-11)
+- **Discovered**: 2026-11-07
+- **Status**: Fixed
+- **Severity**: High (Data Integrity, Cross-App Interoperability & Tenant Scoping)
+- **Component**: `app`, `admin-app`, `backend`
+- **Symptom**: 
+  1. False out-of-stock rejections or unhandled fallbacks during customer checkout stock verification (`AUD-01`).
+  2. HTTP 403 Forbidden errors when customer app queried unrated orders via admin-only endpoint (`AUD-02`).
+  3. Live tracking metrics remained blank on order confirmation screen for guest checkout (`AUD-03`).
+  4. Querying order tracking with human-readable string ID (`?order_id=JK-DHA1-1011`) returned 404 (`AUD-04`).
+  5. Restaurant reviews and popular search tags failed to unwrap DRF response envelope, rendering blank lists (`AUD-05`).
+  6. Stale or deactivated promotional flash deals persisted on the Customer home screen due to static fallback array (`AUD-06`).
+  7. Dine At Blue (`dineatblue`) was omitted from active brand slugs and brand filtering tabs in manager app (`AUD-07`).
+  8. Branch managers could not toggle stock availability or edit item details for their restaurant in manager app (`AUD-08`).
+  9. Order cards in manager app omitted dish add-ons and kitchen notes, and pickup orders showed "Rider Dispatch" instead of pickup handoff (`AUD-09`).
+  10. 1-Tap Reorder bypassed live stock availability guards and dropped customizations; Tracking screen forced delivery rider steps for pickup orders (`AUD-10`).
+  11. Customer reels feed retained stale reels when all reels were deactivated by restaurant managers (`AUD-11`).
+- **Root Cause**:
+  - Double-nested response envelope unwrapping discrepancies (`res.data.data` vs `res.data`).
+  - Misrouted admin endpoints queried by unprivileged customer clients.
+  - Primary key vs query parameter lookup mismatch in `OrderTrackView`.
+  - Static fallback arrays that shadowed dynamic API responses.
+  - Role-gating logic that blocked branch managers from managing menu item availability and catalog details.
+  - Missing add-on rendering logic and mode-agnostic tracking step configurations.
+- **Fix Applied**:
+  - Implemented safe unwrapping across `CheckoutScreen.tsx`, `HomeScreen.tsx`, `inAppNotificationService.ts`, `OrderConfirmationScreen.tsx`, `RestaurantScreen.tsx`, and `SearchScreen.tsx`.
+  - Replaced `/api/orders/` with `/api/orders/my-orders/` for customer-facing order queries.
+  - Updated `OrderTrackView.get` to resolve `pk = pk or request.query_params.get('order_id') or request.query_params.get('id')`.
+  - Removed sticky fallback deals; deal list is 100% driven by live API.
+  - Added `dineatblue` to `ACTIVE_LAUNCH_BRAND_SLUGS` and `LAUNCH_BRAND_SLUGS`.
+  - Enabled stock toggle and edit modals for branch managers, and scoped DRF viewsets accordingly.
+  - Rendered `selected_options` and `special_notes` in `OrderManagementScreen.tsx`.
+  - Upgraded 1-tap reorder endpoint and client handler to enforce stock availability and retain customizations; added distinct `PICKUP_STEPS` and pickup headers in `TrackingScreen.tsx`.
+  - Updated `DineInVideoFeed.tsx` to clear reels feed unconditionally on empty list response.
+- **Verification Evidence**: Automated end-to-end verification suite `test_phase25_full_system_e2e.py` passed 100% (6/6 flows). Static TypeScript checks on `app` and `admin-app` passed with 0 errors. Backend check passed with 0 issues.

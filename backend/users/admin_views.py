@@ -677,7 +677,7 @@ class AdminManagerChangePasswordView(APIView):
     permission_classes = [IsSuperUser]
 
     def post(self, request, pk):
-        from django.utils import timezone
+        from config.jwt_auth import revoke_all_user_tokens
         try:
             user = User.objects.get(pk=pk, is_staff=True, is_superuser=False)
         except User.DoesNotExist:
@@ -687,10 +687,17 @@ class AdminManagerChangePasswordView(APIView):
         if not new_password:
             return Response({'error': 'Password is required.'}, status=400)
 
+        from django.contrib.auth.password_validation import validate_password
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        try:
+            validate_password(new_password, user=user)
+        except DjangoValidationError as e:
+            return Response({'error': '; '.join(e.messages)}, status=400)
+
         user.set_password(new_password)
         user.must_change_password = True
-        user.password_changed_at = timezone.now()
         user.save()
+        revoke_all_user_tokens(user)
 
         return Response({
             'success': True,
@@ -706,7 +713,7 @@ class UserFirstPasswordChangeView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
-        from django.utils import timezone
+        from config.jwt_auth import revoke_all_user_tokens
         user = request.user
         old_password = request.data.get('old_password', '').strip()
         new_password = request.data.get('new_password', '').strip()
@@ -717,10 +724,17 @@ class UserFirstPasswordChangeView(APIView):
         if not user.check_password(old_password):
             return Response({'error': 'Incorrect current password.'}, status=400)
 
+        from django.contrib.auth.password_validation import validate_password
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        try:
+            validate_password(new_password, user=user)
+        except DjangoValidationError as e:
+            return Response({'error': '; '.join(e.messages)}, status=400)
+
         user.set_password(new_password)
         user.must_change_password = False
-        user.password_changed_at = timezone.now()
         user.save()
+        revoke_all_user_tokens(user)
 
         return Response({
             'success': True,

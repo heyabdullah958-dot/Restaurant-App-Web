@@ -175,7 +175,7 @@ export const DineInPostManagementScreen = () => {
       setRestaurants(rests);
       setSelectedBrandId((prev) => prev ?? (rests.length > 0 ? rests[0].id : null));
     } catch (e: any) {
-      console.warn('Failed to load restaurants:', e);
+      if (__DEV__) console.warn('Failed to load restaurants:', e);
       setBrandsError(e?.userFriendlyMessage || e?.message || 'Failed to load restaurant brands.');
       setLoading(false);
     } finally {
@@ -244,7 +244,7 @@ export const DineInPostManagementScreen = () => {
       setMenuItems(items);
     } catch (e) {
       if (reqSeq !== menuRequestSeqRef.current) return;
-      console.warn('Failed to load menu items for tagging:', e);
+      if (__DEV__) console.warn('Failed to load menu items for tagging:', e);
       setMenuItems([]);
     }
   }, []);

@@ -3,6 +3,59 @@ from django.db import models
 from django.conf import settings
 from django.core.validators import MinValueValidator, MaxValueValidator
 
+def award_order_loyalty_points_if_delivered(order):
+    """
+    Idempotently awards loyalty points only after an order reaches 'delivered'.
+    Uses select_for_update + F() + LoyaltyTransaction check to prevent duplicate credits.
+    """
+    if not order or not order.pk or not order.user_id or order.status != 'delivered':
+        return 0
+
+    from decimal import Decimal
+    from django.db import transaction
+    from django.db.models import F
+    from django.contrib.auth import get_user_model
+    from users.models import LoyaltyTransaction
+
+    UserModel = get_user_model()
+    with transaction.atomic():
+        user_obj = UserModel.objects.select_for_update().filter(
+            pk=order.user_id,
+            is_guest=False,
+        ).first()
+        if not user_obj:
+            return 0
+
+        if LoyaltyTransaction.objects.filter(order_id=order.pk, transaction_type='earned').exists():
+            return 0
+
+        items_list = list(order.items.all())
+        if items_list:
+            eligible_subtotal = sum((Decimal(str(it.total_price or 0)) for it in items_list), Decimal('0.00'))
+        else:
+            eligible_subtotal = max(Decimal('0.00'), Decimal(str(order.subtotal or 0)))
+
+        ratio = getattr(order.restaurant, 'loyalty_points_ratio', 100) if order.restaurant else 100
+        if not ratio or ratio <= 0:
+            return 0
+
+        earned_points = int(eligible_subtotal // Decimal(str(ratio)))
+        if earned_points <= 0:
+            return 0
+
+        UserModel.objects.filter(pk=user_obj.pk).update(
+            loyalty_points=F('loyalty_points') + earned_points
+        )
+        LoyaltyTransaction.objects.create(
+            user=user_obj,
+            order=order,
+            points=earned_points,
+            transaction_type='earned',
+            description=f"Points earned on delivered Order #{order.id} (Ratio: 1 point per Rs. {ratio})",
+        )
+        return earned_points
+
+
 class Order(models.Model):
     STATUS_CHOICES = (
         ('received', 'Received'),
@@ -289,8 +342,14 @@ class Order(models.Model):
         if self.rider_id and self.status == 'out_for_delivery':
             BranchRider.objects.filter(pk=self.rider_id).update(status='ON_DELIVERY')
 
-        # 4. Automated "Post-Delivery Feedback" Push Notification trigger
+        # 4. Idempotent Loyalty Point Accrual on Delivery + Post-Delivery Push Notification
         if self.status == 'delivered' and old_status != 'delivered':
+            try:
+                award_order_loyalty_points_if_delivered(self)
+            except Exception as loyalty_err:
+                import logging
+                logging.getLogger(__name__).error(f"Failed to award delivery loyalty points for Order #{self.id}: {loyalty_err}")
+
             try:
                 from config.notification_views import send_post_delivery_push_notification
                 send_post_delivery_push_notification(self)

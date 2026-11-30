@@ -43,11 +43,15 @@ class CouponListCreateView(generics.ListCreateAPIView):
         user = self.request.user
         qs = Coupon.objects.all().order_by('-created_at')
         if not user.is_superuser:
-            from config.admin_utils import get_managed_restaurant
-            managed_restaurant = get_managed_restaurant(user)
+            from django.db.models import Q
+            from config.admin_utils import get_managed_restaurant, get_managed_branch
+            managed_branch = get_managed_branch(user)
+            managed_restaurant = get_managed_restaurant(user) or (managed_branch.restaurant if managed_branch else None)
             if not managed_restaurant:
                 return Coupon.objects.none()
             qs = qs.filter(restaurant=managed_restaurant)
+            if managed_branch:
+                qs = qs.filter(Q(branch=managed_branch) | Q(branch__isnull=True))
 
         restaurant_id = self.request.query_params.get('restaurant_id')
         branch_id = self.request.query_params.get('branch_id')
@@ -60,12 +64,16 @@ class CouponListCreateView(generics.ListCreateAPIView):
     def perform_create(self, serializer):
         user = self.request.user
         if not user.is_superuser:
-            from config.admin_utils import get_managed_restaurant
+            from config.admin_utils import get_managed_restaurant, get_managed_branch
             from rest_framework.exceptions import PermissionDenied
-            managed_restaurant = get_managed_restaurant(user)
+            managed_branch = get_managed_branch(user)
+            managed_restaurant = get_managed_restaurant(user) or (managed_branch.restaurant if managed_branch else None)
             if not managed_restaurant:
                 raise PermissionDenied("You do not manage any restaurant.")
-            serializer.save(restaurant=managed_restaurant)
+            save_kwargs = {'restaurant': managed_restaurant}
+            if managed_branch:
+                save_kwargs['branch'] = managed_branch
+            serializer.save(**save_kwargs)
         else:
             serializer.save()
 
@@ -76,23 +84,34 @@ class CouponDetailView(generics.RetrieveUpdateDestroyAPIView):
     def get_queryset(self):
         user = self.request.user
         if not user.is_superuser:
-            from config.admin_utils import get_managed_restaurant
-            managed_restaurant = get_managed_restaurant(user)
+            from config.admin_utils import get_managed_restaurant, get_managed_branch
+            managed_branch = get_managed_branch(user)
+            managed_restaurant = get_managed_restaurant(user) or (managed_branch.restaurant if managed_branch else None)
             if not managed_restaurant:
                 return Coupon.objects.none()
-            return Coupon.objects.filter(restaurant=managed_restaurant)
+            qs = Coupon.objects.filter(restaurant=managed_restaurant)
+            if managed_branch:
+                qs = qs.filter(branch=managed_branch)
+            return qs
         return Coupon.objects.all()
 
     def perform_update(self, serializer):
         user = self.request.user
         if not user.is_superuser:
-            from config.admin_utils import get_managed_restaurant
+            from config.admin_utils import get_managed_restaurant, get_managed_branch
             from rest_framework.exceptions import ValidationError
-            managed_restaurant = get_managed_restaurant(user)
+            managed_branch = get_managed_branch(user)
+            managed_restaurant = get_managed_restaurant(user) or (managed_branch.restaurant if managed_branch else None)
             restaurant = serializer.validated_data.get('restaurant')
             if restaurant and restaurant != managed_restaurant:
                 raise ValidationError("You cannot reassign this coupon to another restaurant.")
-            serializer.save(restaurant=managed_restaurant)
+            branch = serializer.validated_data.get('branch')
+            if managed_branch and branch and branch != managed_branch:
+                raise ValidationError("You cannot reassign this coupon to another branch.")
+            save_kwargs = {'restaurant': managed_restaurant}
+            if managed_branch:
+                save_kwargs['branch'] = managed_branch
+            serializer.save(**save_kwargs)
         else:
             serializer.save()
 
@@ -122,14 +141,24 @@ class FlashDealListCreateView(generics.ListCreateAPIView):
         return [permissions.IsAdminUser()]
 
     def get_queryset(self):
+        from django.db.models import Q
         user = self.request.user
         qs = FlashDeal.objects.all().prefetch_related('categories', 'menu_items').order_by('-created_at')
-        if user and user.is_authenticated and not user.is_superuser and user.is_staff:
-            from config.admin_utils import get_managed_restaurant
-            managed_restaurant = get_managed_restaurant(user)
+        is_super = bool(user and user.is_authenticated and user.is_superuser)
+        is_staff = bool(user and user.is_authenticated and user.is_staff)
+
+        if is_staff and not is_super:
+            from config.admin_utils import get_managed_restaurant, get_managed_branch
+            managed_branch = get_managed_branch(user)
+            managed_restaurant = get_managed_restaurant(user) or (managed_branch.restaurant if managed_branch else None)
             if not managed_restaurant:
                 return FlashDeal.objects.none()
             qs = qs.filter(restaurant=managed_restaurant)
+            if managed_branch:
+                qs = qs.filter(Q(branch=managed_branch) | Q(branch__isnull=True))
+        elif not is_super:
+            # Public callers only see active flash deals
+            qs = qs.filter(is_active=True)
 
         restaurant_id = self.request.query_params.get('restaurant_id')
         branch_id = self.request.query_params.get('branch_id')
@@ -145,17 +174,24 @@ class FlashDealListCreateView(generics.ListCreateAPIView):
                 qs = qs.filter(order_mode__in=['PICKUP', 'TAKEAWAY', 'ALL'])
             else:
                 qs = qs.filter(order_mode__in=[mode_upper, 'ALL'])
+
+        if not (is_super or is_staff):
+            return [d for d in qs if d.is_currently_active()]
         return qs
 
     def perform_create(self, serializer):
         user = self.request.user
         if not user.is_superuser:
-            from config.admin_utils import get_managed_restaurant
+            from config.admin_utils import get_managed_restaurant, get_managed_branch
             from rest_framework.exceptions import PermissionDenied
-            managed_restaurant = get_managed_restaurant(user)
+            managed_branch = get_managed_branch(user)
+            managed_restaurant = get_managed_restaurant(user) or (managed_branch.restaurant if managed_branch else None)
             if not managed_restaurant:
                 raise PermissionDenied("You do not manage any restaurant.")
-            serializer.save(restaurant=managed_restaurant)
+            save_kwargs = {'restaurant': managed_restaurant}
+            if managed_branch:
+                save_kwargs['branch'] = managed_branch
+            serializer.save(**save_kwargs)
         else:
             serializer.save()
 
@@ -206,24 +242,39 @@ class FlashDealDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     def get_queryset(self):
         user = self.request.user
-        if user and user.is_authenticated and not user.is_superuser and user.is_staff:
-            from config.admin_utils import get_managed_restaurant
-            managed_restaurant = get_managed_restaurant(user)
+        is_super = bool(user and user.is_authenticated and user.is_superuser)
+        is_staff = bool(user and user.is_authenticated and user.is_staff)
+        if is_staff and not is_super:
+            from config.admin_utils import get_managed_restaurant, get_managed_branch
+            managed_branch = get_managed_branch(user)
+            managed_restaurant = get_managed_restaurant(user) or (managed_branch.restaurant if managed_branch else None)
             if not managed_restaurant:
                 return FlashDeal.objects.none()
-            return FlashDeal.objects.filter(restaurant=managed_restaurant).prefetch_related('categories', 'menu_items')
-        return FlashDeal.objects.all().prefetch_related('categories', 'menu_items')
+            qs = FlashDeal.objects.filter(restaurant=managed_restaurant).prefetch_related('categories', 'menu_items')
+            if managed_branch:
+                qs = qs.filter(branch=managed_branch)
+            return qs
+        if is_super:
+            return FlashDeal.objects.all().prefetch_related('categories', 'menu_items')
+        return FlashDeal.objects.filter(is_active=True).prefetch_related('categories', 'menu_items')
 
     def perform_update(self, serializer):
         user = self.request.user
         if not user.is_superuser:
-            from config.admin_utils import get_managed_restaurant
+            from config.admin_utils import get_managed_restaurant, get_managed_branch
             from rest_framework.exceptions import ValidationError
-            managed_restaurant = get_managed_restaurant(user)
+            managed_branch = get_managed_branch(user)
+            managed_restaurant = get_managed_restaurant(user) or (managed_branch.restaurant if managed_branch else None)
             restaurant = serializer.validated_data.get('restaurant')
             if restaurant and restaurant != managed_restaurant:
                 raise ValidationError("You cannot reassign this deal to another restaurant.")
-            serializer.save(restaurant=managed_restaurant)
+            branch = serializer.validated_data.get('branch')
+            if managed_branch and branch and branch != managed_branch:
+                raise ValidationError("You cannot reassign this deal to another branch.")
+            save_kwargs = {'restaurant': managed_restaurant}
+            if managed_branch:
+                save_kwargs['branch'] = managed_branch
+            serializer.save(**save_kwargs)
         else:
             serializer.save()
 

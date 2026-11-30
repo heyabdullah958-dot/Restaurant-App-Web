@@ -55,8 +55,22 @@ const api = axios.create({
   timeout: 25000,
 });
 
-// ─── Safe Storage Adapter ───────────────────────────────────────────────────
+// ─── Safe Storage Adapter (SecureStore for Tokens + One-Way AsyncStorage Migration) ───
 const memoryStorage = new Map();
+const SENSITIVE_STORAGE_KEYS = new Set(['auth_token', 'refresh_token', 'guest_tracking_token']);
+
+let _secureStoreMod;
+const getSecureStore = () => {
+  if (Platform.OS === 'web') return null;
+  if (_secureStoreMod !== undefined) return _secureStoreMod;
+  try {
+    const mod = require('expo-secure-store');
+    _secureStoreMod = mod && typeof mod.getItemAsync === 'function' ? mod : null;
+  } catch (e) {
+    _secureStoreMod = null;
+  }
+  return _secureStoreMod;
+};
 
 export const safeGetItem = async (key) => {
   try {
@@ -65,6 +79,30 @@ export const safeGetItem = async (key) => {
       if (val !== null) return val;
     }
   } catch (e) {}
+
+  const secureStore = SENSITIVE_STORAGE_KEYS.has(key) ? getSecureStore() : null;
+  if (secureStore) {
+    try {
+      const secVal = await secureStore.getItemAsync(key);
+      if (secVal !== null && secVal !== undefined) {
+        memoryStorage.set(key, secVal);
+        return secVal;
+      }
+      // One-way seamless migration from legacy AsyncStorage -> SecureStore
+      const legacyVal = await AsyncStorage.getItem(key);
+      if (legacyVal !== null && legacyVal !== undefined) {
+        try {
+          await secureStore.setItemAsync(key, legacyVal, {
+            keychainAccessible: secureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+          });
+          await AsyncStorage.removeItem(key).catch(() => {});
+        } catch (e) {}
+        memoryStorage.set(key, legacyVal);
+        return legacyVal;
+      }
+    } catch (e) {}
+  }
+
   try {
     const val = await AsyncStorage.getItem(key);
     if (val !== null) return val;
@@ -73,14 +111,27 @@ export const safeGetItem = async (key) => {
 };
 
 export const safeSetItem = async (key, value) => {
-  memoryStorage.set(key, value);
+  const strVal = String(value);
+  memoryStorage.set(key, strVal);
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(key, value);
+      window.localStorage.setItem(key, strVal);
     }
   } catch (e) {}
+
+  const secureStore = SENSITIVE_STORAGE_KEYS.has(key) ? getSecureStore() : null;
+  if (secureStore) {
+    try {
+      await secureStore.setItemAsync(key, strVal, {
+        keychainAccessible: secureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+      });
+      await AsyncStorage.removeItem(key).catch(() => {});
+      return;
+    } catch (e) {}
+  }
+
   try {
-    await AsyncStorage.setItem(key, value);
+    await AsyncStorage.setItem(key, strVal);
   } catch (e) {}
 };
 
@@ -91,6 +142,14 @@ export const safeRemoveItem = async (key) => {
       window.localStorage.removeItem(key);
     }
   } catch (e) {}
+
+  const secureStore = SENSITIVE_STORAGE_KEYS.has(key) ? getSecureStore() : null;
+  if (secureStore) {
+    try {
+      await secureStore.deleteItemAsync(key);
+    } catch (e) {}
+  }
+
   try {
     await AsyncStorage.removeItem(key);
   } catch (e) {}
@@ -206,7 +265,6 @@ export const isPublicUrl = (url, method = 'get') => {
     '/search',
     '/popular-tags',
     '/platform-settings',
-    '/coupons/validate',
     '/coupons/active',
     '/promotions',
     '/flash-deals',
@@ -214,7 +272,7 @@ export const isPublicUrl = (url, method = 'get') => {
   ];
 
   if (lowerMethod === 'get') {
-    publicPatterns.push('/restaurants', '/branches', '/categories', '/menu', '/track', '/promotions', '/flash-deals', '/deals', '/dine-in-posts');
+    publicPatterns.push('/restaurants', '/branches', '/categories', '/menu', '/promotions', '/flash-deals', '/deals', '/dine-in-posts');
   }
 
   return publicPatterns.some((pattern) => lowerUrl.includes(pattern));

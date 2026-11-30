@@ -84,7 +84,7 @@ export const SuperDashboardScreen = ({ navigation }: any) => {
       const details = await fetchRestaurantAnalytics(brand.id);
       setBrandAnalytics(details);
     } catch (e) {
-      console.log('Error fetching restaurant analytics:', e);
+      if (__DEV__) console.log('Error fetching restaurant analytics:', e);
     } finally {
       setLoadingBrandAnalytics(false);
     }

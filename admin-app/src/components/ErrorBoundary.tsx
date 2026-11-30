@@ -28,7 +28,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
   }
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
-    console.error('[ErrorBoundary] Caught unhandled manager app error:', error, errorInfo);
+    if (__DEV__) console.error('[ErrorBoundary] Caught unhandled manager app error:', error, errorInfo);
     this.setState({ errorInfo });
   }
 

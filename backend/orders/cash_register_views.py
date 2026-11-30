@@ -1,8 +1,10 @@
+from decimal import Decimal, InvalidOperation
 from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.utils import timezone
 from .models import BranchCashRegister, Order
+from restaurants.models import Branch
 from config.admin_utils import get_managed_branch, get_managed_restaurant
 from users.admin_views import IsSuperUser
 
@@ -70,47 +72,70 @@ class BranchCashRegisterView(APIView):
         user = request.user
         branch_id = request.data.get('branch_id')
         date_str = request.data.get('date', timezone.now().strftime('%Y-%m-%d'))
-        handed_over = request.data.get('total_cod_handed_over')
-        notes = request.data.get('notes', '').strip()
+        raw_handed_over = request.data.get('total_cod_handed_over')
+        notes = str(request.data.get('notes', '') or '').strip()
 
-        if not branch_id or handed_over is None:
+        if not branch_id or raw_handed_over is None:
             return Response({'error': 'branch_id and total_cod_handed_over are required.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Enforce branch scope for staff managers
+        try:
+            handed_over = Decimal(str(raw_handed_over))
+            if not handed_over.is_finite() or handed_over < Decimal('0.00'):
+                return Response({'error': 'total_cod_handed_over must be a non-negative amount.'}, status=status.HTTP_400_BAD_REQUEST)
+        except (InvalidOperation, ValueError, TypeError):
+            return Response({'error': 'total_cod_handed_over must be a valid decimal amount.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        branch = Branch.objects.select_related('restaurant').filter(pk=branch_id).first()
+        if not branch:
+            return Response({'error': 'Branch not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        # Strict tenant/branch scope for non-superuser staff managers (fail closed!)
         if not user.is_superuser:
             managed_branch = get_managed_branch(user)
-            if managed_branch and str(managed_branch.id) != str(branch_id):
-                return Response({'error': 'Unauthorized to submit cash register for another branch.'}, status=status.HTTP_403_FORBIDDEN)
+            managed_rest = get_managed_restaurant(user)
+            if managed_branch:
+                if branch.id != managed_branch.id:
+                    return Response({'error': 'Unauthorized to submit cash register for another branch.'}, status=status.HTTP_403_FORBIDDEN)
+            elif managed_rest:
+                if branch.restaurant_id != managed_rest.id:
+                    return Response({'error': 'Unauthorized to submit cash register for another restaurant.'}, status=status.HTTP_403_FORBIDDEN)
+            else:
+                return Response({'error': 'Unauthorized: no branch or restaurant management rights.'}, status=status.HTTP_403_FORBIDDEN)
 
         # Calculate actual COD collected for this branch and date from Delivered COD orders
         orders_qs = Order.objects.filter(
-            branch_id=branch_id,
+            branch=branch,
             payment_method='cod',
             status='delivered',
             created_at__date=date_str
         )
         total_orders = orders_qs.count()
-        total_collected = sum([o.total for o in orders_qs])
+        total_collected = sum((o.total for o in orders_qs), Decimal('0.00'))
 
-        register, created = BranchCashRegister.objects.get_or_create(
-            branch_id=branch_id,
-            date=date_str,
-            defaults={
-                'submitted_by': user,
-                'total_orders_count': total_orders,
-                'total_cod_collected': total_collected,
-                'total_cod_handed_over': handed_over,
-                'notes': notes,
-            }
-        )
-
-        if not created:
-            register.submitted_by = user
-            register.total_orders_count = total_orders
-            register.total_cod_collected = total_collected
-            register.total_cod_handed_over = handed_over
-            register.notes = notes
-            register.save()
+        existing = BranchCashRegister.objects.filter(branch=branch, date=date_str).first()
+        if existing:
+            if existing.is_verified_by_admin and not user.is_superuser:
+                return Response(
+                    {'error': 'Verified cash register entries cannot be modified.'},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            existing.submitted_by = user
+            existing.total_orders_count = total_orders
+            existing.total_cod_collected = total_collected
+            existing.total_cod_handed_over = handed_over
+            existing.notes = notes
+            existing.save()
+            register = existing
+        else:
+            register = BranchCashRegister.objects.create(
+                branch=branch,
+                date=date_str,
+                submitted_by=user,
+                total_orders_count=total_orders,
+                total_cod_collected=total_collected,
+                total_cod_handed_over=handed_over,
+                notes=notes,
+            )
 
         return Response({
             'success': True,

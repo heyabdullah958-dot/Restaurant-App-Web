@@ -12,14 +12,23 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 from django.contrib.auth import get_user_model
 from rest_framework_simplejwt.views import TokenObtainPairView
-from .serializers import UserSerializer, UserRegisterSerializer, LoyaltyTransactionSerializer, CustomTokenObtainPairSerializer
+from .serializers import (
+    UserSerializer,
+    UserRegisterSerializer,
+    LoyaltyTransactionSerializer,
+    CustomTokenObtainPairSerializer,
+    HardenedTokenRefreshSerializer,
+)
 from .models import LoyaltyTransaction
 from config.throttles import (
     GuestAuthThrottle,
     RegistrationRateThrottle,
     PasswordResetRateThrottle,
+    PasswordResetConfirmThrottle,
+    LoginRateThrottle,
     GoogleAuthThrottle,
 )
+from config.jwt_auth import issue_jwt_pair_for_user, revoke_all_user_tokens
 from django.contrib.auth.tokens import default_token_generator
 from django.utils.http import urlsafe_base64_encode, urlsafe_base64_decode
 from django.utils.encoding import force_bytes
@@ -29,27 +38,12 @@ from django.conf import settings
 User = get_user_model()
 
 def get_tokens_for_user(user):
-    refresh = RefreshToken.for_user(user)
-    # Inject custom claims
-    refresh['username'] = user.username
-    refresh['is_staff'] = user.is_staff
-    refresh['is_superuser'] = user.is_superuser
-    # ADD:
-    if user.is_staff and not user.is_superuser:
-        try:
-            refresh['branch_id'] = user.manager_profile.branch_id
-        except Exception:
-            refresh['branch_id'] = None
-    else:
-        refresh['branch_id'] = None
-    return {
-        'refresh': str(refresh),
-        'access': str(refresh.access_token),
-    }
+    return issue_jwt_pair_for_user(user)
 
 class CustomTokenObtainPairView(TokenObtainPairView):
     authentication_classes = []
     permission_classes = [permissions.AllowAny]
+    throttle_classes = [LoginRateThrottle]
     serializer_class = CustomTokenObtainPairSerializer
 
 from rest_framework_simplejwt.views import TokenRefreshView
@@ -57,6 +51,7 @@ from rest_framework_simplejwt.views import TokenRefreshView
 class CustomTokenRefreshView(TokenRefreshView):
     authentication_classes = []
     permission_classes = [permissions.AllowAny]
+    serializer_class = HardenedTokenRefreshSerializer
 
 
 def _award_welcome_bonus(user):
@@ -89,10 +84,7 @@ class UserRegisterView(APIView):
         serializer = UserRegisterSerializer(data=request.data)
         if serializer.is_valid():
             user = serializer.save()
-            if user.phone:
-                from orders.models import Order
-                Order.objects.filter(user__isnull=True, guest_phone=user.phone).update(user=user)
-            
+            # Security Fix (GF-HIGH-02): Do NOT auto-claim unverified historical guest orders by phone number on signup.
             _award_welcome_bonus(user)
 
             tokens = get_tokens_for_user(user)
@@ -267,6 +259,7 @@ class ChangeOwnPasswordView(APIView):
 
         user.set_password(new_password)
         user.save()
+        revoke_all_user_tokens(user)
 
         return Response({
             'success': True,
@@ -281,14 +274,25 @@ class ForgotPasswordView(APIView):
 
     def post(self, request):
 
-        email = request.data.get('email')
+        email = (request.data.get('email') or '').strip()
         if not email:
             return Response({'error': 'Email address is required.'}, status=400)
             
         User = get_user_model()
-        try:
-            user = User.objects.get(email__iexact=email)
-        except User.DoesNotExist:
+        user = User.objects.filter(
+            email__iexact=email,
+            is_active=True,
+            is_guest=False,
+        ).order_by('id').first()
+        if not user:
+            return Response({
+                'success': True,
+                'message': 'If this email is registered, a password reset link has been sent to it!'
+            })
+
+        # Security Fix (GF-HIGH-06): Staff/superuser accounts cannot reset passwords via public email flow.
+        if user.is_staff or user.is_superuser:
+            logger.warning(f"Blocked public ForgotPassword attempt for staff/superuser account id={user.pk}")
             return Response({
                 'success': True,
                 'message': 'If this email is registered, a password reset link has been sent to it!'
@@ -302,16 +306,12 @@ class ForgotPasswordView(APIView):
         origin = request.headers.get('Origin') or request.headers.get('Referer')
 
         ALLOWED_RESET_HOSTS = {
-            'foodsphere-admin.pages.dev',
-            'admin-orpin-psi.vercel.app',
-            'foodsphere-admin.vercel.app',
-            'getfood-app.pages.dev',
             'admin.getfoodpk.com',
             'getfoodpk.com',
             'www.getfoodpk.com',
-            'localhost',
-            '127.0.0.1',
         }
+        if settings.DEBUG:
+            ALLOWED_RESET_HOSTS.update({'localhost', '127.0.0.1'})
 
         safe_base_url = None
         if redirect_url:
@@ -322,7 +322,7 @@ class ForgotPasswordView(APIView):
                     safe_base_url = redirect_url
                 elif parsed.scheme in ('http', 'https'):
                     hostname = (parsed.hostname or '').lower()
-                    if hostname in ALLOWED_RESET_HOSTS or hostname.endswith('.getfoodpk.com'):
+                    if hostname in ALLOWED_RESET_HOSTS:
                         safe_base_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
             except Exception:
                 safe_base_url = None
@@ -333,8 +333,8 @@ class ForgotPasswordView(APIView):
             try:
                 parsed_orig = urlparse(origin)
                 hostname_orig = (parsed_orig.hostname or '').lower()
-                if hostname_orig in ALLOWED_RESET_HOSTS or hostname_orig.endswith('.getfoodpk.com'):
-                    safe_base_url = f"{origin.rstrip('/')}/reset-password"
+                if hostname_orig in ALLOWED_RESET_HOSTS:
+                    safe_base_url = f"{parsed_orig.scheme}://{parsed_orig.netloc}/reset-password"
             except Exception:
                 safe_base_url = None
 
@@ -342,7 +342,7 @@ class ForgotPasswordView(APIView):
             sep = '&' if '?' in safe_base_url else '?'
             reset_link = f"{safe_base_url}{sep}uid={uid}&token={token}"
         else:
-            reset_link = f"https://foodsphere-admin.pages.dev/reset-password?uid={uid}&token={token}"
+            reset_link = f"https://admin.getfoodpk.com/reset-password?uid={uid}&token={token}"
         
         subject = "Reset Your GetFood Password"
         message = f"""Hi {user.username},
@@ -384,6 +384,7 @@ The GetFood Team
 
 
 class ResetPasswordConfirmView(APIView):
+    throttle_classes = [PasswordResetConfirmThrottle]
     authentication_classes = []
     permission_classes = [permissions.AllowAny]
 
@@ -395,8 +396,9 @@ class ResetPasswordConfirmView(APIView):
         
         if not uidb64 or not token or not new_password:
             return Response({'error': 'All fields (uid, token, password) are required.'}, status=400)
-            
-        if len(new_password.strip()) < 6:
+
+        cleaned_password = str(new_password).strip()
+        if len(cleaned_password) < 6:
             return Response({'error': 'Password must be at least 6 characters long.'}, status=400)
             
         User = get_user_model()
@@ -405,12 +407,23 @@ class ResetPasswordConfirmView(APIView):
             user = User.objects.get(pk=uid)
         except (TypeError, ValueError, OverflowError, User.DoesNotExist):
             return Response({'error': 'Invalid reset link or user does not exist.'}, status=400)
+
+        if user.is_staff or user.is_superuser:
+            return Response({'error': 'Staff and administrator passwords cannot be reset via public reset links.'}, status=403)
             
         if not default_token_generator.check_token(user, token):
             return Response({'error': 'The reset link is invalid or has expired.'}, status=400)
+
+        from django.contrib.auth.password_validation import validate_password
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        try:
+            validate_password(cleaned_password, user=user)
+        except DjangoValidationError as e:
+            return Response({'error': '; '.join(e.messages)}, status=400)
             
-        user.set_password(new_password.strip())
+        user.set_password(cleaned_password)
         user.save()
+        revoke_all_user_tokens(user)
         
         return Response({
             'success': True,

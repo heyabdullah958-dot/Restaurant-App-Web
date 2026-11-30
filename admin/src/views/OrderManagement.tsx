@@ -128,26 +128,45 @@ export const OrderManagement: React.FC = () => {
     }
   };
 
+  const escapeHtml = (val: unknown): string => {
+    if (val === null || val === undefined) return '';
+    return String(val)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  };
+
+  const sanitizeCsvCell = (val: unknown): string => {
+    const raw = val === null || val === undefined ? '' : String(val);
+    const trimmed = raw.trimStart();
+    const safe = trimmed && ['=', '+', '-', '@', '\t', '\r'].includes(trimmed[0]) ? `'${raw}` : raw;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
+
   const exportCSV = (orderList: Order[]) => {
     const headers = ['Order ID', 'Date', 'Customer', 'Phone', 'Address', 'Status', 'Total', 'Payment'];
     const rows = orderList.map(o => [
-      `#${o.id}`,
-      new Date(o.created_at).toLocaleString(),
-      `"${o.guest_name || 'Guest'}"`,
-      `"${o.guest_phone || ''}"`,
-      `"${(o.delivery_address || '').replace(/"/g, '""')}"`,
-      o.status,
-      o.total,
-      o.payment_method
+      sanitizeCsvCell(o.display_order_id || `#${o.id}`),
+      sanitizeCsvCell(new Date(o.created_at).toLocaleString()),
+      sanitizeCsvCell(o.guest_name || 'Guest'),
+      sanitizeCsvCell(o.guest_phone || ''),
+      sanitizeCsvCell(o.delivery_address || ''),
+      sanitizeCsvCell(o.status),
+      sanitizeCsvCell(o.total),
+      sanitizeCsvCell(o.payment_method)
     ]);
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
+    const csvContent = [headers.map(sanitizeCsvCell).join(','), ...rows.map(e => e.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
+    link.setAttribute('href', url);
     link.setAttribute('download', `orders_export_${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   const getCleanSpecialNotes = (notes?: string | null, selectedOptions?: any[]) => {
@@ -165,29 +184,32 @@ export const OrderManagement: React.FC = () => {
   const handlePrintReceipt = (order: Order) => {
     const printWindow = window.open('', '_blank', 'width=400,height=600');
     if (!printWindow) return;
+    try {
+      printWindow.opener = null;
+    } catch {}
     const isPickup = order.order_type === 'PICKUP' || order.order_type === 'TAKEAWAY';
     const itemsHtml = (order.items || []).map((i: any) => {
       const optionsHtml = (i.selected_options && Array.isArray(i.selected_options) && i.selected_options.length > 0)
-        ? `<div style="font-size: 10px; color: #555; padding-left: 8px;">+ ${i.selected_options.map((opt: any) => opt.name || opt.title || opt).join(', ')}</div>`
+        ? `<div style="font-size: 10px; color: #555; padding-left: 8px;">+ ${i.selected_options.map((opt: any) => escapeHtml(opt.name || opt.title || opt)).join(', ')}</div>`
         : '';
       const cleanNote = getCleanSpecialNotes(i.special_notes, i.selected_options);
       const notesHtml = cleanNote
-        ? `<div style="font-size: 10px; color: #b45309; padding-left: 8px; font-style: italic;">Note: ${cleanNote}</div>`
+        ? `<div style="font-size: 10px; color: #b45309; padding-left: 8px; font-style: italic;">Note: ${escapeHtml(cleanNote)}</div>`
         : '';
       return `
         <tr>
           <td style="padding: 4px 0; vertical-align: top;">
-            <div>${i.quantity || 1}x ${i.name || i.menu_item_name || 'Item'}</div>
+            <div>${escapeHtml(i.quantity || 1)}x ${escapeHtml(i.name || i.menu_item_name || 'Item')}</div>
             ${optionsHtml}
             ${notesHtml}
           </td>
-          <td style="text-align: right; padding: 4px 0; vertical-align: top;">Rs. ${i.total_price || i.price || 0}</td>
+          <td style="text-align: right; padding: 4px 0; vertical-align: top;">Rs. ${escapeHtml(i.total_price || i.price || 0)}</td>
         </tr>
       `;
     }).join('');
 
     const generalNotesHtml = order.special_notes
-      ? `<div style="margin: 6px 0; font-size: 11px; color: #b45309;"><strong>Special Instructions:</strong> ${order.special_notes}</div>`
+      ? `<div style="margin: 6px 0; font-size: 11px; color: #b45309;"><strong>Special Instructions:</strong> ${escapeHtml(order.special_notes)}</div>`
       : '';
 
     const codStatus = order.payment_method?.toLowerCase() === 'cod'
@@ -202,11 +224,12 @@ export const OrderManagement: React.FC = () => {
       ? `PAY AT COUNTER${codStatus}`
       : `${order.payment_method?.toUpperCase()}${codStatus}`;
     const displaySubtotal = Number(order.items_subtotal ?? order.subtotal ?? 0);
+    const displayOrderTitle = escapeHtml(order.display_order_id || `#${order.id}`);
 
     printWindow.document.write(`
       <html>
         <head>
-          <title>Receipt ${order.display_order_id || `#${order.id}`}</title>
+          <title>Receipt ${displayOrderTitle}</title>
           <style>
             body { font-family: monospace; width: 280px; margin: 0 auto; padding: 10px; font-size: 12px; }
             h2 { text-align: center; margin: 5px 0; font-size: 16px; }
@@ -217,32 +240,33 @@ export const OrderManagement: React.FC = () => {
         </head>
         <body>
           <h2>GetFood Receipt</h2>
-          <div style="text-align: center;">Order ${order.display_order_id || `#${order.id}`} (${isPickup ? 'PICKUP' : order.order_type || 'DELIVERY'})</div>
-          <div style="text-align: center; font-size: 10px;">${new Date(order.created_at).toLocaleString()}</div>
+          <div style="text-align: center;">Order ${displayOrderTitle} (${escapeHtml(isPickup ? 'PICKUP' : order.order_type || 'DELIVERY')})</div>
+          <div style="text-align: center; font-size: 10px;">${escapeHtml(new Date(order.created_at).toLocaleString())}</div>
           <div class="divider"></div>
-          <div>Customer: ${order.guest_name}</div>
-          <div>Phone: ${order.guest_phone}</div>
-          <div>${addressLabel}: ${addressValue}</div>
+          <div>Customer: ${escapeHtml(order.guest_name)}</div>
+          <div>Phone: ${escapeHtml(order.guest_phone)}</div>
+          <div>${escapeHtml(addressLabel)}: ${escapeHtml(addressValue)}</div>
           ${generalNotesHtml}
           <div class="divider"></div>
           <table>${itemsHtml}</table>
           <div class="divider"></div>
           <table>
-            <tr><td>Items Subtotal</td><td style="text-align: right;">Rs. ${displaySubtotal}</td></tr>
-            ${Number(order.discount || 0) > 0 ? `<tr><td>Discounts Saved</td><td style="text-align: right;">-Rs. ${order.discount}</td></tr>` : ''}
-            ${!isPickup ? `<tr><td>Delivery Fee</td><td style="text-align: right;">Rs. ${order.delivery_fee}</td></tr>` : ''}
+            <tr><td>Items Subtotal</td><td style="text-align: right;">Rs. ${escapeHtml(displaySubtotal)}</td></tr>
+            ${Number(order.discount || 0) > 0 ? `<tr><td>Discounts Saved</td><td style="text-align: right;">-Rs. ${escapeHtml(order.discount)}</td></tr>` : ''}
+            ${!isPickup ? `<tr><td>Delivery Fee</td><td style="text-align: right;">Rs. ${escapeHtml(order.delivery_fee)}</td></tr>` : ''}
             <tr class="total">
-              <td>Total (${paymentLabel})</td>
-              <td style="text-align: right;">Rs. ${order.total}</td>
+              <td>Total (${escapeHtml(paymentLabel)})</td>
+              <td style="text-align: right;">Rs. ${escapeHtml(order.total)}</td>
             </tr>
           </table>
           <div class="divider"></div>
           <div style="text-align: center; font-size: 10px; margin-top: 10px;">Thank you for ordering with GetFood!</div>
-          <script>window.onload = function() { window.print(); window.close(); }</script>
         </body>
       </html>
     `);
     printWindow.document.close();
+    printWindow.focus();
+    printWindow.print();
   };
 
   const handleQuickSettleOrder = async (order: Order) => {

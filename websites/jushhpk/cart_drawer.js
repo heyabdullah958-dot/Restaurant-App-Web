@@ -15,6 +15,13 @@
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#039;');
   }
+  function safeImageUrl(url) {
+    if (!url || typeof url !== 'string') return '';
+    const trimmed = url.trim();
+    if (/^(https?:\/\/|\.\/|\/|images\/)/i.test(trimmed)) return escapeHtml(trimmed);
+    return '';
+  }
+
 
 
   const DELIVERY_FEE = 150;
@@ -283,7 +290,7 @@
 
     banner.innerHTML = `
       <span style="font-size:16px;">🛵</span>
-      <span>Active Order <strong>${activeOrder.displayOrderId}</strong>: <span style="text-decoration:underline;">${statusText}</span></span>
+      <span>Active Order <strong>${escapeHtml(activeOrder.displayOrderId)}</strong>: <span style="text-decoration:underline;">${escapeHtml(statusText)}</span></span>
       <span style="background:rgba(255,255,255,0.25); padding:3px 10px; border-radius:12px; font-size:11.5px; font-weight:700;">Track →</span>
       <button type="button" aria-label="Dismiss order banner" style="background:none; border:none; color:#ffffff; font-size:18px; font-weight:bold; cursor:pointer; padding:0 0 0 6px; line-height:1; opacity:0.85;" onclick="event.stopPropagation(); window.CartDrawer && window.CartDrawer.clearActiveGuestOrder ? window.CartDrawer.clearActiveGuestOrder() : this.parentElement.remove();">&times;</button>
     `;
@@ -704,7 +711,7 @@
 
         let imgHtml = '';
         if (itemImg && !itemImg.includes('unsplash.com')) {
-          imgHtml = `<img src="${itemImg}" alt="${item.name}" class="cd-item-img" onerror="this.onerror=null; this.parentElement.innerHTML='<div class=\\'cd-item-img-placeholder\\'>${emoji}</div>';" />`;
+          imgHtml = `<img src="${safeImageUrl(itemImg)}" alt="${escapeHtml(item.name)}" class="cd-item-img" onerror="this.onerror=null; this.parentElement.innerHTML='<div class=\\'cd-item-img-placeholder\\'>${emoji}</div>';" />`;
         } else {
           imgHtml = `<div class="cd-item-img-placeholder">${emoji}</div>`;
         }
@@ -786,7 +793,7 @@
           <div class="cd-form-group">
             <label class="cd-form-label">Select Branch Outlet</label>
             <select class="cd-form-select" id="cd-input-branch" onchange="CartDrawer.setSelectedBranch(this.value)">
-              ${branches.map(b => `<option value="${b.name}" ${cartState.selectedBranch === b.name ? 'selected' : ''}>${b.name}</option>`).join('')}
+              ${branches.map(b => `<option value="${escapeHtml(b.name)}" ${cartState.selectedBranch === b.name ? 'selected' : ''}>${escapeHtml(b.name)}</option>`).join('')}
             </select>
           </div>
 
@@ -868,7 +875,7 @@
             <h3 style="font-size:20px; font-weight:900; margin-bottom:4px; color:#111827;">Active Order Tracking</h3>
             <p style="font-size:13px; color:#4B5563;">Your order is active and saved in this browser.</p>
             
-            <div class="cd-success-order-id" style="color:#8B1D1D; font-weight:800; font-size:18px; margin:12px 0;">${displayId}</div>
+            <div class="cd-success-order-id" style="color:#8B1D1D; font-weight:800; font-size:18px; margin:12px 0;">${escapeHtml(displayId)}</div>
 
             <div class="cd-summary-box" style="text-align:left; margin-bottom:24px; background:#F8F9FA; border:1px solid #E5E7EB; border-radius:12px; padding:14px;">
               <div class="cd-summary-row">

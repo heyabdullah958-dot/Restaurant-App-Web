@@ -86,8 +86,23 @@ export const api = axios.create({
 const TOKEN_KEY = 'admin_auth_token';
 const REFRESH_TOKEN_KEY = 'admin_refresh_token';
 
-// ─── Safe Storage Adapter (Multi-tier: Native AsyncStorage + Web LocalStorage + Memory Fallback) ───
+// ─── Safe Storage Adapter (SecureStore for Tokens + One-Way AsyncStorage Migration) ───
 const memoryStorage = new Map<string, string>();
+const SENSITIVE_STORAGE_KEYS = new Set([TOKEN_KEY, REFRESH_TOKEN_KEY]);
+
+let _secureStoreMod: any;
+const getSecureStore = () => {
+  if (Platform.OS === 'web') return null;
+  if (_secureStoreMod !== undefined) return _secureStoreMod;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const mod = require('expo-secure-store');
+    _secureStoreMod = mod && typeof mod.getItemAsync === 'function' ? mod : null;
+  } catch {
+    _secureStoreMod = null;
+  }
+  return _secureStoreMod;
+};
 
 export const safeGetItem = async (key: string): Promise<string | null> => {
   try {
@@ -96,6 +111,29 @@ export const safeGetItem = async (key: string): Promise<string | null> => {
       if (val !== null) return val;
     }
   } catch (e) {}
+
+  const secureStore = SENSITIVE_STORAGE_KEYS.has(key) ? getSecureStore() : null;
+  if (secureStore) {
+    try {
+      const secVal = await secureStore.getItemAsync(key);
+      if (secVal !== null && secVal !== undefined) {
+        memoryStorage.set(key, secVal);
+        return secVal;
+      }
+      // Seamless one-way migration from legacy AsyncStorage -> SecureStore
+      const legacyVal = await AsyncStorage.getItem(key);
+      if (legacyVal !== null && legacyVal !== undefined) {
+        try {
+          await secureStore.setItemAsync(key, legacyVal, {
+            keychainAccessible: secureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+          });
+          await AsyncStorage.removeItem(key).catch(() => {});
+        } catch {}
+        memoryStorage.set(key, legacyVal);
+        return legacyVal;
+      }
+    } catch {}
+  }
 
   try {
     const val = await AsyncStorage.getItem(key);
@@ -114,6 +152,17 @@ export const safeSetItem = async (key: string, value: string): Promise<void> => 
     }
   } catch (e) {}
 
+  const secureStore = SENSITIVE_STORAGE_KEYS.has(key) ? getSecureStore() : null;
+  if (secureStore) {
+    try {
+      await secureStore.setItemAsync(key, value, {
+        keychainAccessible: secureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+      });
+      await AsyncStorage.removeItem(key).catch(() => {});
+      return;
+    } catch {}
+  }
+
   try {
     await AsyncStorage.setItem(key, value);
   } catch (e) {}
@@ -127,6 +176,13 @@ export const safeRemoveItem = async (key: string): Promise<void> => {
       window.localStorage.removeItem(key);
     }
   } catch (e) {}
+
+  const secureStore = SENSITIVE_STORAGE_KEYS.has(key) ? getSecureStore() : null;
+  if (secureStore) {
+    try {
+      await secureStore.deleteItemAsync(key);
+    } catch {}
+  }
 
   try {
     await AsyncStorage.removeItem(key);
@@ -302,6 +358,7 @@ export const setStoredTokens = async (access: string, refresh?: string): Promise
 };
 
 export const clearStoredTokens = async (): Promise<void> => {
+  delete api.defaults.headers.common.Authorization;
   await safeRemoveItem(TOKEN_KEY);
   await safeRemoveItem(REFRESH_TOKEN_KEY);
 };
@@ -456,7 +513,7 @@ export const decodeToken = (token: string): JWTPayload | null => {
   try {
     return jwtDecode<JWTPayload>(token);
   } catch (err) {
-    console.error('Failed to decode token:', err);
+    if (__DEV__) console.error('Failed to decode token:', err);
     return null;
   }
 };
@@ -477,7 +534,7 @@ export const logoutStaff = async (refresh: string): Promise<void> => {
   try {
     await api.post('/auth/logout/', { refresh });
   } catch (err) {
-    console.warn('Logout API call failed, proceeding to clear local tokens', err);
+    if (__DEV__) console.warn('Logout API call failed, proceeding to clear local tokens', err);
   } finally {
     await clearStoredTokens();
   }
