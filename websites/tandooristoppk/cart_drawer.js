@@ -63,6 +63,18 @@
     }
   };
 
+  /** Resolve a URL-supplied branch against the brand's allowlisted branch names. */
+  function resolveAllowedBranch(brandSlug, rawBranch) {
+    if (!rawBranch || typeof rawBranch !== 'string') return '';
+    const trimmed = rawBranch.trim();
+    if (!trimmed) return '';
+    const allowedBranches = (BRAND_BRANCHES[brandSlug] || []).map(b => b.name);
+    const exactMatch = allowedBranches.find(name => name === trimmed);
+    if (exactMatch) return exactMatch;
+    const lower = trimmed.toLowerCase();
+    return allowedBranches.find(name => name.toLowerCase() === lower) || '';
+  }
+
   // Load saved cart state from sessionStorage
   function initCartState() {
     const brandSlug = 'tandooristoppk';
@@ -81,8 +93,11 @@
       const params = new URLSearchParams(window.location.search);
       const urlBranch = params.get('branch');
       if (urlBranch) {
-        cartState.selectedBranch = urlBranch;
-        sessionStorage.setItem('foodsphere_selected_branch_' + brandSlug, urlBranch);
+        const canonicalBranch = resolveAllowedBranch(brandSlug, urlBranch);
+        if (canonicalBranch) {
+          cartState.selectedBranch = canonicalBranch;
+          sessionStorage.setItem('foodsphere_selected_branch_' + brandSlug, canonicalBranch);
+        }
       }
       const saved = sessionStorage.getItem('foodsphere_cart_' + brandSlug);
       if (saved) {
@@ -689,7 +704,7 @@
           <div style="text-align:left; margin-bottom:20px; background:#FAF8F5; border:1px solid #E5E7EB; border-radius:12px; padding:14px;">
             <div class="cd-summary-row">
               <span>Branch:</span>
-              <span style="color:#111827; font-weight:700;">${cartState.selectedBranch || activeStored?.selectedBranch || 'Johar Town'}</span>
+              <span style="color:#111827; font-weight:700;">${escapeHtml(cartState.selectedBranch || activeStored?.selectedBranch || 'Johar Town')}</span>
             </div>
             <div class="cd-summary-row">
               <span>Payment:</span>

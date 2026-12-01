@@ -1,9 +1,9 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import { Platform } from 'react-native';
-import api, { API_BASE_URL } from '../services/api';
+import api, { safeGetItem, safeSetItem, safeRemoveItem } from '../services/api';
 import { signOutGoogleSafely } from '../services/googleAuthService';
+import { resetInAppNotifications } from '../services/inAppNotificationService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import axios from 'axios';
 
 export interface UserProfile {
   id: number;
@@ -41,13 +41,13 @@ export const purgeGuestSessionStorage = async (): Promise<void> => {
     '@foodsphere_guest_phone',
     '@foodsphere_guest_address',
     'guest_address',
-    'guest_tracking_token',
     '@getfood_active_guest_order',
     'foodsphere_guest_active_order_id',
     'foodsphere_in_app_notifications',
     'foodsphere_order_status_tracker',
   ];
   await AsyncStorage.multiRemove(keys).catch(() => {});
+  await safeRemoveItem('guest_tracking_token').catch(() => {});
 };
 
 // Async Thunks with explicit types
@@ -59,17 +59,15 @@ export const loadSavedToken = createAsyncThunk<
   'user/loadSavedToken',
   async (_, { rejectWithValue }) => {
     try {
-      const token = await AsyncStorage.getItem('auth_token');
-      const refreshToken = await AsyncStorage.getItem('refresh_token');
-      
+      const token = await safeGetItem('auth_token');
+      const refreshToken = await safeGetItem('refresh_token');
+
       if (!token) return null;
-      
-      let activeToken: string = token;
-      
+
       // Set default auth header synchronously first
-      api.defaults.headers.common['Authorization'] = `Bearer ${activeToken}`;
-      
-      // Fetch user profile info to verify token works
+      api.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+
+      // Fetch user profile info to verify token works (api.js 401 interceptor handles refresh automatically)
       try {
         const profileResponse = await api.get('/users/profile/') as any;
         let user = profileResponse;
@@ -78,7 +76,11 @@ export const loadSavedToken = createAsyncThunk<
             user = profileResponse.data;
           }
         }
-        
+
+        // Re-read rotated tokens after profile request resolves (in case api.js refreshed on 401)
+        const activeToken = (await safeGetItem('auth_token')) || token;
+        const activeRefreshToken = (await safeGetItem('refresh_token')) || refreshToken || '';
+
         try {
           const savedAddress = await AsyncStorage.getItem(`user_address_${user.id}`);
           if (savedAddress) {
@@ -87,44 +89,16 @@ export const loadSavedToken = createAsyncThunk<
           await AsyncStorage.setItem('user_profile', JSON.stringify(user));
         } catch (e) {}
 
-        return { user, token: activeToken, refreshToken: refreshToken || '' };
+        return { user, token: activeToken, refreshToken: activeRefreshToken };
       } catch (profileErr: any) {
-        const isAuthError = profileErr?.response?.status === 401 || profileErr?.response?.status === 403;
-        
-        // ONLY if profile fetch failed with 401/403, attempt a single refresh if refreshToken exists
-        if (isAuthError && refreshToken) {
-          try {
-            const refreshUrl = `${API_BASE_URL}/auth/refresh/`;
-            const refreshResponse = await axios.post(refreshUrl, { refresh: refreshToken }, {
-              headers: { 'Content-Type': 'application/json' }
-            });
-            
-            const newAccessToken = refreshResponse.data?.access || refreshResponse.data?.data?.access;
-            const newRefreshToken = refreshResponse.data?.refresh || refreshResponse.data?.data?.refresh;
-            if (newAccessToken) {
-              await AsyncStorage.setItem('auth_token', newAccessToken);
-              if (newRefreshToken) {
-                await AsyncStorage.setItem('refresh_token', newRefreshToken);
-              }
-              api.defaults.headers.common['Authorization'] = `Bearer ${newAccessToken}`;
-              
-              // Retry fetching user profile with new access token
-              const profileRetryResponse = await api.get('/users/profile/') as any;
-              let user = profileRetryResponse;
-              if (profileRetryResponse && typeof profileRetryResponse === 'object' && 'data' in profileRetryResponse) {
-                user = profileRetryResponse.data;
-              }
-              return { user, token: newAccessToken, refreshToken: newRefreshToken || refreshToken };
-            }
-          } catch (refreshErr) {
-            if (__DEV__) console.log('[loadSavedToken] Token refresh failed on app launch:', refreshErr);
-          }
-        }
+        const isAuthError = profileErr?.response?.status === 401;
 
         if (isAuthError) {
           delete api.defaults.headers.common['Authorization'];
           try {
-            await AsyncStorage.multiRemove(['auth_token', 'refresh_token', 'user_profile']);
+            await safeRemoveItem('auth_token');
+            await safeRemoveItem('refresh_token');
+            await AsyncStorage.removeItem('user_profile');
           } catch (e) {}
           return rejectWithValue('Session expired');
         }
@@ -134,7 +108,7 @@ export const loadSavedToken = createAsyncThunk<
         if (cachedUserJson) {
           try {
             const cachedUser = JSON.parse(cachedUserJson);
-            return { user: cachedUser, token: activeToken, refreshToken: refreshToken || '' };
+            return { user: cachedUser, token, refreshToken: refreshToken || '' };
           } catch (e) {}
         }
         return rejectWithValue(profileErr.message || 'Network error');
@@ -203,11 +177,11 @@ const persistAuthenticatedSession = async (
 
   try {
     await purgeGuestSessionStorage();
-    await AsyncStorage.setItem('auth_token', token);
-    await AsyncStorage.setItem('refresh_token', refreshToken);
+    await safeSetItem('auth_token', token);
+    await safeSetItem('refresh_token', refreshToken);
     await AsyncStorage.setItem('user_profile', JSON.stringify(hydratedUser));
   } catch (err) {
-    if (__DEV__) console.error('Failed to save token to AsyncStorage:', err);
+    if (__DEV__) console.error('Failed to save token to secure storage:', err);
   }
 
   return hydratedUser;
@@ -322,8 +296,8 @@ export const guestLogin = createAsyncThunk<
     try {
       // Clear stale authorization headers so SimpleJWT does not reject guest authentication
       delete api.defaults.headers.common['Authorization'];
-      await AsyncStorage.removeItem('auth_token').catch(() => {});
-      await AsyncStorage.removeItem('refresh_token').catch(() => {});
+      await safeRemoveItem('auth_token').catch(() => {});
+      await safeRemoveItem('refresh_token').catch(() => {});
       await AsyncStorage.removeItem('user_profile').catch(() => {});
 
       // Race API call against a 10-second timeout to prevent UI hangs during Heroku cold-starts
@@ -361,11 +335,11 @@ export const guestLogin = createAsyncThunk<
       
       // Save token & user profile locally
       try {
-        await AsyncStorage.setItem('auth_token', token);
-        await AsyncStorage.setItem('refresh_token', tokens.refresh);
+        await safeSetItem('auth_token', token);
+        await safeSetItem('refresh_token', tokens.refresh);
         await AsyncStorage.setItem('user_profile', JSON.stringify(user));
       } catch (err) {
-        if (__DEV__) console.error('Failed to save token to AsyncStorage:', err);
+        if (__DEV__) console.error('Failed to save token to secure storage:', err);
       }
       
       return { user, token, refreshToken: tokens.refresh };
@@ -452,15 +426,22 @@ export const logoutUser = createAsyncThunk<
 >(
   'user/logout',
   async (_, { dispatch }) => {
+    try {
+      const refresh = await safeGetItem('refresh_token');
+      if (refresh) {
+        await api.post('/auth/logout/', { refresh }).catch(() => {});
+      }
+    } catch (e) {}
     delete api.defaults.headers.common['Authorization'];
     await signOutGoogleSafely();
     try {
       await purgeGuestSessionStorage();
-      await AsyncStorage.removeItem('auth_token');
-      await AsyncStorage.removeItem('refresh_token');
+      await resetInAppNotifications();
+      await safeRemoveItem('auth_token');
+      await safeRemoveItem('refresh_token');
       await AsyncStorage.removeItem('user_profile');
     } catch (err) {
-      if (__DEV__) console.error('Failed to remove token from AsyncStorage:', err);
+      if (__DEV__) console.error('Failed to remove token from secure storage:', err);
     }
     dispatch(logout());
   }
@@ -479,8 +460,9 @@ export const deleteAccount = createAsyncThunk<
       await signOutGoogleSafely();
       try {
         await purgeGuestSessionStorage();
-        await AsyncStorage.removeItem('auth_token');
-        await AsyncStorage.removeItem('refresh_token');
+        await resetInAppNotifications();
+        await safeRemoveItem('auth_token');
+        await safeRemoveItem('refresh_token');
         await AsyncStorage.removeItem('user_profile');
       } catch (err) {
         if (__DEV__) console.error('Failed to clear storage during account deletion:', err);

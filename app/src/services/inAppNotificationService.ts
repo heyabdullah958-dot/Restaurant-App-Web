@@ -158,6 +158,23 @@ export const clearAllNotifications = async () => {
   }
 };
 
+export const resetInAppNotifications = async (): Promise<void> => {
+  try {
+    cachedNotifications = [];
+    Object.keys(inMemoryStatusTracker).forEach((key) => {
+      delete inMemoryStatusTracker[Number(key)];
+    });
+    notifyListeners();
+    await AsyncStorage.multiRemove([
+      NOTIF_STORAGE_KEY,
+      STATUS_TRACKER_KEY,
+      SEEN_BROADCASTS_KEY,
+    ]);
+  } catch (err) {
+    if (__DEV__) console.log('[InAppNotificationService] Error resetting notifications:', err);
+  }
+};
+
 /**
  * Polls recent admin marketing broadcasts and surfaces unseen announcements
  * as live in-app toast notifications & bell inbox items.

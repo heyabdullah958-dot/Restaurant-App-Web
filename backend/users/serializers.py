@@ -15,6 +15,20 @@ class UserSerializer(serializers.ModelSerializer):
     def get_name(self, obj):
         return f"{obj.first_name} {obj.last_name}".strip() or obj.username
 
+    def validate_email(self, value):
+        cleaned = (value or '').strip().lower()
+        if self.instance and getattr(self.instance, 'google_sub', None):
+            current_email = (self.instance.email or '').strip().lower()
+            if cleaned != current_email:
+                raise serializers.ValidationError(
+                    "Email cannot be changed on a Google-linked account."
+                )
+        if not cleaned:
+            return ''
+        if User.objects.filter(email__iexact=cleaned).exclude(pk=getattr(self.instance, 'pk', None)).exists():
+            raise serializers.ValidationError("A user with that email already exists.")
+        return cleaned
+
 import re
 
 class UserRegisterSerializer(serializers.ModelSerializer):

@@ -115,3 +115,45 @@
    - Revoke/regenerate the **Heroku CLI authorization token** that was previously embedded in `.git/config`.
 3. **Ship Hardened Mobile Native Updates (`G2-B`)**:
    - Bump versions in `app/app.json` (`1.0.8`, `versionCode: 11`) and `admin-app/app.json` (`1.0.2`, `versionCode: 4`), run `eas build --platform android --profile production`, and upload `.aab` bundles to their respective Google Play Internal Testing tracks.
+
+---
+
+## 7. Phase 38 Remediation Addendum (Post-`v127` Bypass Audit — All 18 Findings Closed Locally)
+
+> **Status:** All 18 findings verified in the post-`v127` authorized bypass audit are remediated and verified locally. Deployments (`Heroku`, `Cloudflare Pages`) and mobile `.aab` builds remain paused awaiting Founder sign-off on the local Git diff.
+
+### Live Rotations Already Completed (`v126`–`v127`)
+- Committed Phase 2 hardening (`17b5544`) to `origin/main` and deployed `backend/` to Heroku `getfoodpk`.
+- Rotated Cloudinary credentials on `v126` (`qodsfm34`), rotated Django `SECRET_KEY` silently on `v127`, rotated all 14 privileged user passwords in gitignored `CREDENTIALS.md` (deactivating duplicate legacy alias `manager_tandooristoppk_mozang_chungi` with `is_active=False`), and revoked legacy permanent Heroku authorization `ba058dba-169d-497b-8fcf-5eb074c0835d`.
+
+### Remediation Summary Across All 18 Findings (`V-01..V-07`, `C-01..C-04`, `R4-FAIL-1..2`, `R5-FAIL-1..5`)
+- **Backend Tenant Scoping & Auth (`backend/restaurants/`, `backend/orders/`, `backend/promotions/`, `backend/users/`)**:
+  - **V-01**: Restricted `AdminRestaurantViewSet` `create`/`destroy` to `IsSuperUser` (`backend/restaurants/views.py`); replaced deterministic `{slug}@2025` password generation with `secrets.token_urlsafe(16)`, `must_change_password=True`, and `password_changed_at=timezone.now()` (`backend/restaurants/models.py`).
+  - **V-02**: Fail-closed `403` in `AdminMenuItemViewSet.check_permissions` when `_get_managed_restaurant(user) is None`, with restaurant scoping enforced in `perform_create`/`perform_update`.
+  - **V-03**: Enforced exact `manager_<slug>` group matching in `BranchItemAvailabilityView`, locking branch managers to their own branch (`403`) and rejecting unassigned staff (`403`).
+  - **V-04**: Added `display_order_id` to `OrderCreateSerializer.Meta.read_only_fields` (`backend/orders/serializers.py`) and added `_resolve_order_by_pk_or_display_id` resolving numeric `pk` first in `OrderTrackView`, `OrderDetailView`, and `OrderAssignRiderView` (`backend/orders/views.py`).
+  - **V-05 & C-04**: Shared `validate_cloudinary_media_url` across `backend/restaurants/media_service.py` and `RestaurantMediaPostSerializer.validate()`, removed unvalidated `thumbnail_url` fallback in `create()`, and added `seek(0)` magic-byte, MIME, and extension validation in `media_service.py`.
+  - **V-06**: Enforced case-insensitive uniqueness and blocked email changes on `google_sub`-linked accounts in `UserSerializer.validate_email` (`backend/users/serializers.py`); stamped `password_changed_at` and revoked existing tokens via `revoke_all_user_tokens(existing)` when binding unlinked accounts by email in `GoogleAuthView` (`backend/users/views.py`).
+  - **V-07**: Wrapped `OrderDetailView.update()` in `transaction.atomic()` with `select_for_update()`, executing state validation and `serializer.is_valid(raise_exception=True)` before reversing loyalty points.
+  - **C-01**: Forced `get_managed_restaurant` in `FlashDealSerializer.validate` (`backend/promotions/serializers.py`) before validating `branch`, `categories`, and `menu_items`.
+  - **C-02**: Added `order_subtotal` and `min_subtotal` checks in `backend/promotions/deal_engine.py`, refactoring `OrderCreateSerializer.create()` into two passes so flash deals apply only when `gross_subtotal >= min_subtotal`.
+  - **C-03**: Required order owner, superuser, or matching `tracking_token` in `RestaurantReviewViewSet.create` even when `order_obj.user is None`.
+- **Web Admin HQ & Storefronts (`admin/`, `websites/*/cart_drawer.js`)**:
+  - **R4-FAIL-1**: Removed `VITE_API_URL=http://127.0.0.1:8000` from gitignored `admin/.env.local` and hardened `getLocalOrProductionBaseUrl()` in `admin/src/services/api.ts` so production builds ignore loopback URLs and resolve to `https://getfoodpk-fd9b20442fcf.herokuapp.com`.
+  - **R4-FAIL-2**: Escaped `selectedBranch` with `escapeHtml(...)` in Step 3 (`websites/tandooristoppk/cart_drawer.js`) and added `resolveAllowedBranch()` allowlisting `?branch=` against `BRAND_BRANCHES[brandSlug]` across all 8 `cart_drawer.js` files.
+- **Mobile Apps (`app/` `1.0.8`/`vc 11` & `admin-app/` `1.0.2`/`vc 4`)**:
+  - **R5-FAIL-1 & R5-FAIL-2**: Extended `isSensitiveKey(key)` (`auth_token`, `refresh_token`, `guest_tracking_token`, `order_token_*`) in `app/src/services/api.js` using separate SecureStore keys, rejecting `null`/`undefined`, eliminating plaintext `AsyncStorage.setItem` fallback on native, handling migration `try/catch` gracefully, migrating direct token accesses (`userSlice.ts`, `orderSlice.ts`, `CheckoutScreen.tsx`, `OrdersScreen.tsx`, `TrackingScreen.tsx`, `ErrorBoundary.handleResetStorage`), and stripping plaintext `trackingToken` from `@getfood_active_guest_order`; hardened `admin-app/src/services/api.ts` (`null`/`undefined`/empty rejection, no plaintext native fallback, `ErrorBoundary.handleResetStorage` calling `clearStoredTokens()`).
+  - **R5-FAIL-3**: Bumped `app/app.json` (`1.0.8` / `versionCode: 11`) and `admin-app/app.json` (`1.0.2` / `versionCode: 4`), added `npx expo prebuild --platform android --clean` to `app/.github/workflows/build-apk.yml`, and verified regenerated `AndroidManifest.xml` (`android:allowBackup="false"`, `expo.modules.updates.ENABLED="false"`) and `android/app/build.gradle`.
+  - **R5-FAIL-4**: Added `if (__DEV__)` log guards in `app/index.ts` and `admin-app/index.ts`.
+  - **R5-FAIL-5**: Added `isPublicUrl(requestUrl, originalRequest.method)`, restricted refresh to `status === 401` (preventing `403` session wipes), exported `resetInAppNotifications()` in `inAppNotificationService.ts`, removed duplicate refresh in `loadSavedToken`, and added `/auth/logout/` + notification state reset in `logoutUser`/`deleteAccount`.
+
+### Phase 38 Local Verification Ledger
+| Check | Scope | Observed Result |
+|---|---|---|
+| **Targeted Security & Regression Tests** | `tests.test_security_audit_2026` (`21/21`, including 11 new `test_11..test_21` regression tests), `orders.test_phase30_audit` (`19/19`), `restaurants.tests.test_dine_in_posts` (`8/8`) | **`48/48 OK in 214.789s`** (`exit 0`) |
+| **Full Django Backend Suite** | `python manage.py test --verbosity=1` (`backend/`) | **`150/150 OK in 404.579s`** (`exit 0`) |
+| **Django System & Migration Checks** | `manage.py check` & `manage.py makemigrations --check --dry-run` | **`0` issues**; **`No changes detected`** (`exit 0`) |
+| **Web Admin Production Bundle** | `cd admin && npm run build` & bundle inspection | Exit `0`; `dist/_headers` present; `dist/assets/index-CA3JfB_R.js` targets Heroku (`1`) with `0` loopback matches |
+| **Storefront Cart Drawers (`8/8`)** | `node --check` + Node VM allowlist & Step 3 XSS verification | **`8/8` passed** (`resolveAllowedBranch()` + `escapeHtml(selectedBranch)`) |
+| **Mobile TypeScript & Android Prebuild** | `npx tsc --noEmit`, token storage scan, `expo prebuild --platform android --clean` (`app/` & `admin-app/`) | `0` TS errors on both; `0` direct `AsyncStorage` token leaks outside adapters; manifests (`allowBackup="false"`, updates disabled) & versions (`1.0.8/11`, `1.0.2/4`) verified |
+| **Diff Secret Scan & Gitignore Check** | Full `git diff` (`2588` lines at scan) & `git check-ignore -v` | **`0` secret hits**; `CREDENTIALS.md`, `admin/.env`, `admin/.env.local` confirmed gitignored |

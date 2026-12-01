@@ -1,6 +1,8 @@
 import logging
 import os
 import re
+import sys
+import urllib.parse
 import uuid
 from django.conf import settings
 from django.core.files.storage import default_storage
@@ -9,6 +11,67 @@ logger = logging.getLogger(__name__)
 
 MAX_POSTS_PER_RESTAURANT = 10
 MAX_UPLOAD_SIZE_BYTES = 30 * 1024 * 1024  # 30 MB
+
+ALLOWED_UPLOAD_EXTENSIONS = {
+    'VIDEO': {'.mp4', '.mov', '.webm', '.m4v'},
+    'IMAGE': {'.jpg', '.jpeg', '.png', '.webp'},
+}
+ALLOWED_UPLOAD_MIMES = {
+    'VIDEO': {'video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v', 'video/m4v'},
+    'IMAGE': {'image/jpeg', 'image/jpg', 'image/pjpeg', 'image/png', 'image/webp'},
+}
+MAGIC_EXTENSIONS_BY_TYPE = {
+    'IMAGE': {'JPEG': {'.jpg', '.jpeg'}, 'PNG': {'.png'}, 'WEBP': {'.webp'}},
+    'VIDEO': {'ISOBMFF': {'.mp4', '.mov', '.m4v'}, 'WEBM': {'.webm'}},
+}
+MAGIC_MIMES_BY_FORMAT = {
+    'JPEG': {'image/jpeg', 'image/jpg', 'image/pjpeg'},
+    'PNG': {'image/png'},
+    'WEBP': {'image/webp'},
+    'ISOBMFF': {'video/mp4', 'video/quicktime', 'video/x-m4v', 'video/m4v'},
+    'WEBM': {'video/webm'},
+}
+
+
+def validate_cloudinary_media_url(url, field_label='media URL'):
+    """
+    Enforces secure HTTPS Cloudinary media URLs (`res.cloudinary.com` or `*.cloudinary.com`).
+    Allows `example.com` only when running under Django's test runner (`'test' in sys.argv`).
+    """
+    cleaned = str(url or '').strip()
+    if not cleaned:
+        raise ValueError(f"{field_label} cannot be empty.")
+    if any(ord(ch) < 32 or ch in ('"', "'", '<', '>', ' ', '\\', '`') for ch in cleaned):
+        raise ValueError(f"Invalid characters in {field_label}.")
+    parsed = urllib.parse.urlparse(cleaned)
+    host = (parsed.hostname or '').lower()
+    is_allowed_host = (host == 'res.cloudinary.com' or host.endswith('.cloudinary.com'))
+    if 'test' in sys.argv and host == 'example.com':
+        is_allowed_host = True
+    if parsed.scheme != 'https' or not is_allowed_host or parsed.username or parsed.password:
+        raise ValueError(f"Only secure HTTPS Cloudinary {field_label}s are permitted.")
+    return cleaned
+
+
+def _detect_magic_format(media_file):
+    """Reads leading file header bytes while preserving stream offset at 0."""
+    if hasattr(media_file, 'seek'):
+        media_file.seek(0)
+    hdr = media_file.read(32) or b''
+    if hasattr(media_file, 'seek'):
+        media_file.seek(0)
+
+    if hdr.startswith(b'\xff\xd8\xff'):
+        return 'JPEG'
+    if hdr.startswith(b'\x89PNG\r\n\x1a\n'):
+        return 'PNG'
+    if len(hdr) >= 12 and hdr[:4] == b'RIFF' and hdr[8:12] == b'WEBP':
+        return 'WEBP'
+    if len(hdr) >= 8 and hdr[4:8] in (b'ftyp', b'moov', b'mdat', b'wide', b'free'):
+        return 'ISOBMFF'
+    if hdr.startswith(b'\x1a\x45\xdf\xa3'):
+        return 'WEBM'
+    return None
 
 
 def build_cloudinary_video_thumbnail(video_url):
@@ -65,18 +128,7 @@ def handle_media_upload_or_url(media_file=None, direct_url='', media_type='VIDEO
     """
     # 1. Direct URL provided
     if direct_url and not media_file:
-        import sys
-        import urllib.parse
-        url = str(direct_url).strip()
-        if any(ch in url for ch in ('"', "'", '<', '>', ' ', '\n', '\r')):
-            raise ValueError("Invalid characters in media URL.")
-        parsed = urllib.parse.urlparse(url)
-        host = (parsed.hostname or '').lower()
-        is_allowed_host = (host == 'res.cloudinary.com' or host.endswith('.cloudinary.com'))
-        if 'test' in sys.argv and host == 'example.com':
-            is_allowed_host = True
-        if parsed.scheme != 'https' or not is_allowed_host:
-            raise ValueError("Only secure HTTPS Cloudinary media URLs are permitted.")
+        url = validate_cloudinary_media_url(direct_url, field_label='media URL')
         detected_type = media_type
         if any(url.lower().endswith(ext) for ext in ['.mp4', '.mov', '.webm', '.m4v']):
             detected_type = 'VIDEO'
@@ -101,33 +153,37 @@ def handle_media_upload_or_url(media_file=None, direct_url='', media_type='VIDEO
         if media_file.size > MAX_UPLOAD_SIZE_BYTES:
             raise ValueError(f"File size exceeds the 30 MB limit ({media_file.size / (1024 * 1024):.1f} MB).")
 
-        content_type = getattr(media_file, 'content_type', '') or ''
-        is_video = (media_type == 'VIDEO') or content_type.startswith('video/')
-        detected_type = 'VIDEO' if is_video else 'IMAGE'
+        req_media_type = str(media_type or 'VIDEO').strip().upper()
+        if req_media_type not in ('VIDEO', 'IMAGE'):
+            raise ValueError(f"Unsupported media_type '{req_media_type}'.")
 
-        ALLOWED_EXTENSIONS = {
-            'VIDEO': {'.mp4', '.mov', '.webm', '.m4v'},
-            'IMAGE': {'.jpg', '.jpeg', '.png', '.webp'}
-        }
-        raw_ext = os.path.splitext(getattr(media_file, 'name', ''))[1].lower()
-        if not raw_ext:
-            if 'mp4' in content_type:
-                raw_ext = '.mp4'
-            elif 'quicktime' in content_type or 'mov' in content_type:
-                raw_ext = '.mov'
-            elif 'webm' in content_type:
-                raw_ext = '.webm'
-            elif 'png' in content_type:
-                raw_ext = '.png'
-            elif 'jpeg' in content_type or 'jpg' in content_type:
-                raw_ext = '.jpg'
-            else:
-                raw_ext = '.mp4' if is_video else '.jpg'
-            if hasattr(media_file, 'name') and media_file.name:
-                media_file.name = f"{media_file.name}{raw_ext}"
-        if raw_ext and raw_ext not in ALLOWED_EXTENSIONS.get(detected_type, set()):
-            allowed_str = ', '.join(sorted(ALLOWED_EXTENSIONS[detected_type]))
-            raise ValueError(f"Invalid file extension '{raw_ext}'. Allowed for {detected_type}: {allowed_str}")
+        content_type = (getattr(media_file, 'content_type', '') or '').split(';')[0].strip().lower()
+        raw_name = getattr(media_file, 'name', '') or ''
+        raw_ext = os.path.splitext(raw_name)[1].lower()
+
+        if content_type and content_type != 'application/octet-stream':
+            if content_type.startswith('video/') and req_media_type != 'VIDEO':
+                raise ValueError(f"MIME type '{content_type}' does not match requested media_type '{req_media_type}'.")
+            if content_type.startswith('image/') and req_media_type != 'IMAGE':
+                raise ValueError(f"MIME type '{content_type}' does not match requested media_type '{req_media_type}'.")
+            if content_type not in ALLOWED_UPLOAD_MIMES[req_media_type]:
+                raise ValueError(f"Invalid file extension or MIME type '{content_type}' for {req_media_type}.")
+
+        if not raw_ext or raw_ext not in ALLOWED_UPLOAD_EXTENSIONS[req_media_type]:
+            allowed_str = ', '.join(sorted(ALLOWED_UPLOAD_EXTENSIONS[req_media_type]))
+            raise ValueError(f"Invalid file extension '{raw_ext}'. Allowed for {req_media_type}: {allowed_str}")
+
+        detected_type = req_media_type
+        header_format = _detect_magic_format(media_file)
+        valid_formats = MAGIC_EXTENSIONS_BY_TYPE[detected_type]
+        if header_format not in valid_formats:
+            raise ValueError(f"Uploaded file content does not match a valid {detected_type} header signature.")
+
+        if raw_ext not in valid_formats[header_format]:
+            raise ValueError(f"File extension '{raw_ext}' does not match detected file header '{header_format}'.")
+
+        if content_type and content_type != 'application/octet-stream' and content_type not in MAGIC_MIMES_BY_FORMAT[header_format]:
+            raise ValueError(f"MIME type '{content_type}' does not match detected file header '{header_format}'.")
 
         # Check if Cloudinary is active
         is_cloudinary_active = getattr(settings, '_CLOUDINARY_ACTIVE', False) or bool(
@@ -158,7 +214,7 @@ def handle_media_upload_or_url(media_file=None, direct_url='', media_type='VIDEO
                         folder='foodsphere/dine_in_videos',
                         chunk_size=6000000,
                         eager_async=True,
-                        filename=getattr(media_file, 'name', 'reel.mp4')
+                        filename=os.path.basename(raw_name) or f"reel{raw_ext}"
                     )
                     sec_url = res.get('secure_url', '')
                     pub_id = res.get('public_id', '')
@@ -190,8 +246,8 @@ def handle_media_upload_or_url(media_file=None, direct_url='', media_type='VIDEO
         # Local fallback file storage (DEV only when Cloudinary is disabled)
         if hasattr(media_file, 'seek'):
             media_file.seek(0)
-        ext = os.path.splitext(media_file.name)[1].lower()
-        if not ext or ext not in ALLOWED_EXTENSIONS.get(detected_type, set()):
+        ext = raw_ext
+        if not ext or ext not in ALLOWED_UPLOAD_EXTENSIONS.get(detected_type, set()):
             ext = '.mp4' if detected_type == 'VIDEO' else '.jpg'
         subfolder = 'dine_in_videos' if detected_type == 'VIDEO' else 'dine_in_posts'
         filename = f"{uuid.uuid4().hex[:12]}{ext}"

@@ -517,6 +517,22 @@ class RestaurantMediaPostSerializer(serializers.ModelSerializer):
         }
 
     def validate(self, attrs):
+        from .media_service import validate_cloudinary_media_url
+
+        media_url = attrs.get('media_url')
+        if media_url:
+            try:
+                attrs['media_url'] = validate_cloudinary_media_url(media_url, field_label='media URL')
+            except ValueError as exc:
+                raise serializers.ValidationError({'media_url': str(exc)})
+
+        thumbnail_url = attrs.get('thumbnail_url')
+        if thumbnail_url:
+            try:
+                attrs['thumbnail_url'] = validate_cloudinary_media_url(thumbnail_url, field_label='thumbnail URL')
+            except ValueError as exc:
+                raise serializers.ValidationError({'thumbnail_url': str(exc)})
+
         restaurant = attrs.get('restaurant') or (self.instance.restaurant if self.instance else None)
         linked_item = attrs.get('linked_menu_item')
         if linked_item and restaurant:

@@ -59,6 +59,14 @@ const api = axios.create({
 const memoryStorage = new Map();
 const SENSITIVE_STORAGE_KEYS = new Set(['auth_token', 'refresh_token', 'guest_tracking_token']);
 
+export const isSensitiveKey = (key) => {
+  if (!key) return false;
+  const k = String(key);
+  return SENSITIVE_STORAGE_KEYS.has(k) || k.startsWith('order_token_');
+};
+
+const toSecureStoreKey = (key) => String(key).replace(/[^a-zA-Z0-9._-]/g, '_');
+
 let _secureStoreMod;
 const getSecureStore = () => {
   if (Platform.OS === 'web') return null;
@@ -73,34 +81,59 @@ const getSecureStore = () => {
 };
 
 export const safeGetItem = async (key) => {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      const val = window.localStorage.getItem(key);
-      if (val !== null) return val;
-    }
-  } catch (e) {}
+  if (!key) return null;
 
-  const secureStore = SENSITIVE_STORAGE_KEYS.has(key) ? getSecureStore() : null;
-  if (secureStore) {
+  if (Platform.OS === 'web') {
     try {
-      const secVal = await secureStore.getItemAsync(key);
-      if (secVal !== null && secVal !== undefined) {
-        memoryStorage.set(key, secVal);
-        return secVal;
-      }
-      // One-way seamless migration from legacy AsyncStorage -> SecureStore
-      const legacyVal = await AsyncStorage.getItem(key);
-      if (legacyVal !== null && legacyVal !== undefined) {
-        try {
-          await secureStore.setItemAsync(key, legacyVal, {
-            keychainAccessible: secureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-          });
-          await AsyncStorage.removeItem(key).catch(() => {});
-        } catch (e) {}
-        memoryStorage.set(key, legacyVal);
-        return legacyVal;
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const val = window.localStorage.getItem(key);
+        if (val !== null) return val;
       }
     } catch (e) {}
+    try {
+      const val = await AsyncStorage.getItem(key);
+      if (val !== null) return val;
+    } catch (e) {}
+    return memoryStorage.get(key) || null;
+  }
+
+  if (isSensitiveKey(key)) {
+    const secureStore = getSecureStore();
+    const secureKey = toSecureStoreKey(key);
+    if (secureStore) {
+      try {
+        const secVal = await secureStore.getItemAsync(secureKey);
+        if (secVal !== null && secVal !== undefined && secVal !== '') {
+          memoryStorage.set(key, secVal);
+          return secVal;
+        }
+      } catch (e) {
+        if (__DEV__) console.warn(`[safeGetItem] SecureStore read failed for ${key}:`, e);
+      }
+
+      // One-way seamless migration from legacy AsyncStorage -> SecureStore
+      try {
+        const legacyVal = await AsyncStorage.getItem(key);
+        if (typeof legacyVal === 'string' && legacyVal.length > 0 && legacyVal !== 'null' && legacyVal !== 'undefined') {
+          memoryStorage.set(key, legacyVal);
+          try {
+            await secureStore.setItemAsync(secureKey, legacyVal, {
+              keychainAccessible: secureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+            });
+          } catch (migErr) {
+            if (__DEV__) console.warn(`[safeGetItem] SecureStore migration failed for ${key}, keeping in memory only:`, migErr);
+          }
+          await AsyncStorage.removeItem(key).catch(() => {});
+          return legacyVal;
+        } else if (legacyVal !== null) {
+          await AsyncStorage.removeItem(key).catch(() => {});
+        }
+      } catch (e) {
+        if (__DEV__) console.warn(`[safeGetItem] Legacy AsyncStorage migration failed for ${key}:`, e);
+        await AsyncStorage.removeItem(key).catch(() => {});
+      }
+    }
+    return memoryStorage.get(key) || null;
   }
 
   try {
@@ -111,23 +144,48 @@ export const safeGetItem = async (key) => {
 };
 
 export const safeSetItem = async (key, value) => {
+  if (!key) return;
+  if (value === null || value === undefined) {
+    return safeRemoveItem(key);
+  }
   const strVal = String(value);
-  memoryStorage.set(key, strVal);
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(key, strVal);
-    }
-  } catch (e) {}
+  if (isSensitiveKey(key) && !strVal) {
+    return safeRemoveItem(key);
+  }
 
-  const secureStore = SENSITIVE_STORAGE_KEYS.has(key) ? getSecureStore() : null;
-  if (secureStore) {
+  memoryStorage.set(key, strVal);
+
+  if (Platform.OS === 'web') {
     try {
-      await secureStore.setItemAsync(key, strVal, {
-        keychainAccessible: secureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-      });
-      await AsyncStorage.removeItem(key).catch(() => {});
-      return;
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(key, strVal);
+        return;
+      }
     } catch (e) {}
+    try {
+      await AsyncStorage.setItem(key, strVal);
+    } catch (e) {}
+    return;
+  }
+
+  if (isSensitiveKey(key)) {
+    const secureStore = getSecureStore();
+    if (secureStore) {
+      try {
+        await secureStore.setItemAsync(toSecureStoreKey(key), strVal, {
+          keychainAccessible: secureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+        });
+        await AsyncStorage.removeItem(key).catch(() => {});
+        return;
+      } catch (e) {
+        if (__DEV__) console.warn(`[safeSetItem] SecureStore write failed for ${key}, keeping in memory only:`, e);
+      }
+    } else if (__DEV__) {
+      console.warn(`[safeSetItem] SecureStore unavailable for ${key}, keeping in memory only.`);
+    }
+    // NEVER fall back to plaintext AsyncStorage for sensitive keys on native
+    await AsyncStorage.removeItem(key).catch(() => {});
+    return;
   }
 
   try {
@@ -136,18 +194,26 @@ export const safeSetItem = async (key, value) => {
 };
 
 export const safeRemoveItem = async (key) => {
+  if (!key) return;
   memoryStorage.delete(key);
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.removeItem(key);
-    }
-  } catch (e) {}
 
-  const secureStore = SENSITIVE_STORAGE_KEYS.has(key) ? getSecureStore() : null;
-  if (secureStore) {
+  if (Platform.OS === 'web') {
     try {
-      await secureStore.deleteItemAsync(key);
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.removeItem(key);
+      }
     } catch (e) {}
+  }
+
+  if (Platform.OS !== 'web' && isSensitiveKey(key)) {
+    const secureStore = getSecureStore();
+    if (secureStore) {
+      try {
+        await secureStore.deleteItemAsync(toSecureStoreKey(key));
+      } catch (e) {
+        if (__DEV__) console.warn(`[safeRemoveItem] SecureStore delete failed for ${key}:`, e);
+      }
+    }
   }
 
   try {
@@ -396,7 +462,7 @@ api.interceptors.response.use(
       else if (error.message.includes('401')) status = 401;
     }
 
-    if (isPublicUrl(requestUrl)) {
+    if (isPublicUrl(requestUrl, originalRequest.method)) {
       return Promise.reject(error);
     }
 
@@ -407,13 +473,20 @@ api.interceptors.response.use(
       return api(originalRequest);
     }
 
-    // 2. Handle 401 Unauthorized globally for authenticated users
-    if ((status === 401 || status === 403) && !originalRequest._retry) {
+    // 2. Handle 401 Unauthorized globally for authenticated users (including cold-start token bootstrap)
+    if (status === 401 && !originalRequest._retry) {
       const state = storeInstance?.getState()?.user;
       const isGuestUser = state?.user?.is_guest;
       const isAuthenticated = state?.isAuthenticated;
+      const isBootstrappingSession = Boolean(
+        !isAuthenticated &&
+        !isGuestUser &&
+        (originalRequest.headers?.Authorization ||
+          originalRequest.headers?.authorization ||
+          api.defaults.headers.common['Authorization'])
+      );
 
-      if (isGuestUser || !isAuthenticated) {
+      if (isGuestUser || (!isAuthenticated && !isBootstrappingSession)) {
         return Promise.reject(error);
       }
 
@@ -469,7 +542,7 @@ api.interceptors.response.use(
         await safeRemoveItem('refresh_token');
       } catch (e) {}
 
-      if (storeInstance) {
+      if (storeInstance && isAuthenticated) {
         storeInstance.dispatch({ type: 'user/sessionExpired' });
       }
     }

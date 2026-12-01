@@ -22,7 +22,7 @@ import { fetchMyOrders, fetchOrderDetails } from '../store/orderSlice';
 import { addItemToCart } from '../store/cartSlice';
 import { COLORS, SPACING, SHADOWS, FONTS } from '../theme';
 import CustomAlertModal from '../components/CustomAlertModal';
-import api, { API_BASE_URL } from '../services/api';
+import api, { API_BASE_URL, safeGetItem } from '../services/api';
 
 export default function OrdersScreen() {
   const dispatch = useDispatch<AppDispatch>();
@@ -96,29 +96,35 @@ export default function OrdersScreen() {
   const fetchGuestOrdersFromStorage = React.useCallback(async () => {
     setIsGuestLoading(true);
     try {
-      const keys = [
-        'guest_tracking_token',
-        '@getfood_active_guest_order',
-        'foodsphere_guest_active_order_id',
-      ];
-      const results = await AsyncStorage.multiGet(keys);
+      const [results, secureGuestToken] = await Promise.all([
+        AsyncStorage.multiGet([
+          '@getfood_active_guest_order',
+          'foodsphere_guest_active_order_id',
+        ]),
+        safeGetItem('guest_tracking_token'),
+      ]);
       const storageMap: Record<string, string | null> = {};
       results.forEach(([k, v]: [string, string | null]) => { storageMap[k] = v; });
 
-      let token = storageMap['guest_tracking_token'];
+      let token: string | null = secureGuestToken;
       let targetId: any = null;
 
       const rawActiveOrder = storageMap['@getfood_active_guest_order'];
       if (rawActiveOrder) {
         try {
           const parsed = JSON.parse(rawActiveOrder);
-          if (parsed?.trackingToken) token = parsed.trackingToken;
           if (parsed?.orderId || parsed?.id) targetId = parsed.orderId || parsed.id;
+          if (!token && parsed?.trackingToken) token = parsed.trackingToken;
         } catch (e) {}
       }
 
       if (!targetId && storageMap['foodsphere_guest_active_order_id']) {
         targetId = storageMap['foodsphere_guest_active_order_id'];
+      }
+
+      if (targetId) {
+        const orderToken = await safeGetItem(`order_token_${targetId}`);
+        if (orderToken) token = orderToken;
       }
 
       if (token || targetId) {

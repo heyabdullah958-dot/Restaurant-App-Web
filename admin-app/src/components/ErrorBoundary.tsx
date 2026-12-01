@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { COLORS, SPACING, RADIUS, SHADOWS } from '../theme';
+import { clearStoredTokens } from '../services/api';
 
 interface Props {
   children: React.ReactNode;
@@ -40,7 +41,8 @@ export class ErrorBoundary extends React.Component<Props, State> {
 
   handleResetStorage = async () => {
     try {
-      await AsyncStorage.clear();
+      await clearStoredTokens().catch(() => {});
+      await AsyncStorage.clear().catch(() => {});
       this.setState({ hasError: false, error: null, errorInfo: null });
     } catch (e) {}
   };

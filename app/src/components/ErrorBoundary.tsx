@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { safeRemoveItem } from '../services/api';
 import { COLORS, SPACING, RADIUS, SHADOWS } from '../theme';
 
 interface Props {
@@ -43,6 +44,11 @@ export class ErrorBoundary extends React.Component<Props, State> {
   handleResetStorage = async () => {
     try {
       await AsyncStorage.clear();
+      await Promise.all([
+        safeRemoveItem('auth_token').catch(() => {}),
+        safeRemoveItem('refresh_token').catch(() => {}),
+        safeRemoveItem('guest_tracking_token').catch(() => {}),
+      ]);
       this.setState({ hasError: false, error: null, errorInfo: null });
     } catch (e) {
       if (__DEV__) console.warn('[ErrorBoundary] Reset storage error:', e);

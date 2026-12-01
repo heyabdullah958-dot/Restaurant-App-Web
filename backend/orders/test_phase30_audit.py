@@ -611,7 +611,7 @@ class Phase30AuditRegressionTests(TestCase):
         self.assertTrue(direct['thumbnail_url'].endswith('.jpg'))
         self.assertEqual(build_cloudinary_video_thumbnail('https://example.com/clip.mp4'), '')
 
-        fake_video = SimpleUploadedFile('clip.mp4', b'video-bytes', content_type='video/mp4')
+        fake_video = SimpleUploadedFile('clip.mp4', b'\x00\x00\x00\x18ftypmp42' + b'\x00' * 16, content_type='video/mp4')
         with patch('cloudinary.uploader.upload_large', return_value={
             'secure_url': 'https://res.cloudinary.com/qodsfm34/video/upload/v1793/foodsphere/dine_in_videos/clip.mp4',
             'public_id': 'foodsphere/dine_in_videos/clip',

@@ -161,11 +161,13 @@ from django.contrib.auth import get_user_model
 @receiver(post_save, sender=Restaurant)
 def create_restaurant_manager_auth(sender, instance, created, **kwargs):
     if created:
+        import secrets
+        from django.utils import timezone
         User = get_user_model()
         group_name = f"manager_{instance.slug}"
         username = f"manager_{instance.slug}"
         email = f"manager.{instance.slug}@getfoodpk.com"
-        password = f"{instance.slug}@2025"
+        password = secrets.token_urlsafe(16)
 
         # 1. Create or get Group
         group, _ = Group.objects.get_or_create(name=group_name)
@@ -210,7 +212,7 @@ def create_restaurant_manager_auth(sender, instance, created, **kwargs):
         except Exception as e:
             logger.error(f"Error setting manager permissions: {e}")
 
-        # 3. Create Manager User
+        # 3. Create Manager User with cryptographically random password
         user, user_created = User.objects.get_or_create(
             username=username,
             defaults={
@@ -220,6 +222,8 @@ def create_restaurant_manager_auth(sender, instance, created, **kwargs):
             }
         )
         user.set_password(password)
+        user.must_change_password = True
+        user.password_changed_at = timezone.now()
         user.is_staff = True
         user.is_active = True
         user.save()

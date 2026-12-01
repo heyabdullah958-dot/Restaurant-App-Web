@@ -30,6 +30,7 @@ from config.throttles import (
 )
 from config.jwt_auth import issue_jwt_pair_for_user, revoke_all_user_tokens
 from django.contrib.auth.tokens import default_token_generator
+from django.utils import timezone
 from django.utils.http import urlsafe_base64_encode, urlsafe_base64_decode
 from django.utils.encoding import force_bytes
 from django.core.mail import send_mail
@@ -588,9 +589,13 @@ class GoogleAuthView(APIView):
                             'message': 'This email is already linked to another Google account.'
                         }, status=status.HTTP_409_CONFLICT)
 
+                    was_unlinked = not existing.google_sub
                     update_fields = ['google_sub', 'is_guest']
                     existing.google_sub = google_sub
                     existing.is_guest = False
+                    if was_unlinked:
+                        existing.password_changed_at = timezone.now()
+                        update_fields.append('password_changed_at')
                     if not existing.first_name and given_name:
                         existing.first_name = given_name
                         update_fields.append('first_name')
@@ -598,6 +603,8 @@ class GoogleAuthView(APIView):
                         existing.last_name = family_name
                         update_fields.append('last_name')
                     existing.save(update_fields=update_fields)
+                    if was_unlinked:
+                        revoke_all_user_tokens(existing)
                     user = existing
                 else:
                     try:

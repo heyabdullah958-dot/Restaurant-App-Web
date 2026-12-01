@@ -30,6 +30,10 @@ jobs:
           distribution: 'zulu'
           java-version: '17'
 
+      - name: Prebuild Android native project
+        working-directory: ./app
+        run: npx expo prebuild --platform android --clean
+
       - name: Build Android APK
         working-directory: ./app/android
         run: |

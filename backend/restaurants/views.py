@@ -156,6 +156,11 @@ class AdminRestaurantViewSet(viewsets.ModelViewSet):
     serializer_class = RestaurantSerializer
     permission_classes = [permissions.IsAdminUser]
 
+    def get_permissions(self):
+        if self.action in ['create', 'destroy']:
+            return [IsSuperUser()]
+        return [permissions.IsAdminUser()]
+
     def get_queryset(self):
         user = self.request.user
         if user.is_superuser:
@@ -165,6 +170,13 @@ class AdminRestaurantViewSet(viewsets.ModelViewSet):
         if managed_restaurant:
             return Restaurant.objects.filter(id=managed_restaurant.id)
         return Restaurant.objects.none()
+
+    def perform_create(self, serializer):
+        user = self.request.user
+        if not (user and user.is_authenticated and user.is_superuser):
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("Only superusers can create restaurants.")
+        serializer.save()
 
     def perform_update(self, serializer):
         user = self.request.user
@@ -176,6 +188,13 @@ class AdminRestaurantViewSet(viewsets.ModelViewSet):
             )
         else:
             serializer.save()
+
+    def perform_destroy(self, instance):
+        user = self.request.user
+        if not (user and user.is_authenticated and user.is_superuser):
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("Only superusers can delete restaurants.")
+        instance.delete()
 
 class AdminMenuCategoryViewSet(viewsets.ModelViewSet):
     serializer_class = MenuCategorySerializer
@@ -218,16 +237,27 @@ class AdminMenuItemViewSet(viewsets.ModelViewSet):
     serializer_class = MenuItemSerializer
     permission_classes = [permissions.IsAdminUser]
 
-    def get_queryset(self):
-        user = self.request.user
-        if user.is_superuser:
-            return MenuItem.objects.all()
+    def _get_managed_restaurant(self, user):
         from config.admin_utils import get_managed_restaurant, get_managed_branch
         managed_restaurant = get_managed_restaurant(user)
         if not managed_restaurant:
             managed_branch = get_managed_branch(user)
             if managed_branch:
                 managed_restaurant = managed_branch.restaurant
+        return managed_restaurant
+
+    def check_permissions(self, request):
+        super().check_permissions(request)
+        user = request.user
+        if user and user.is_authenticated and not user.is_superuser and not self._get_managed_restaurant(user):
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("You do not manage any restaurant.")
+
+    def get_queryset(self):
+        user = self.request.user
+        if user.is_superuser:
+            return MenuItem.objects.all()
+        managed_restaurant = self._get_managed_restaurant(user)
         if managed_restaurant:
             return MenuItem.objects.filter(category__restaurant=managed_restaurant)
         return MenuItem.objects.none()
@@ -235,30 +265,27 @@ class AdminMenuItemViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         user = self.request.user
         if not user.is_superuser:
-            from config.admin_utils import get_managed_restaurant, get_managed_branch
-            managed_restaurant = get_managed_restaurant(user)
+            from rest_framework.exceptions import PermissionDenied, ValidationError
+            managed_restaurant = self._get_managed_restaurant(user)
             if not managed_restaurant:
-                managed_branch = get_managed_branch(user)
-                if managed_branch:
-                    managed_restaurant = managed_branch.restaurant
+                raise PermissionDenied("You do not manage any restaurant.")
             category = serializer.validated_data.get('category')
-            if category and managed_restaurant and category.restaurant != managed_restaurant:
-                from rest_framework.exceptions import ValidationError
+            if category and category.restaurant != managed_restaurant:
                 raise ValidationError("You cannot add items to a category belonging to another restaurant.")
         serializer.save()
 
     def perform_update(self, serializer):
         user = self.request.user
         if not user.is_superuser:
-            from config.admin_utils import get_managed_restaurant, get_managed_branch
-            managed_restaurant = get_managed_restaurant(user)
+            from rest_framework.exceptions import PermissionDenied, ValidationError
+            managed_restaurant = self._get_managed_restaurant(user)
             if not managed_restaurant:
-                managed_branch = get_managed_branch(user)
-                if managed_branch:
-                    managed_restaurant = managed_branch.restaurant
+                raise PermissionDenied("You do not manage any restaurant.")
+            existing_category = getattr(serializer.instance, 'category', None)
+            if not existing_category or existing_category.restaurant != managed_restaurant:
+                raise PermissionDenied("You cannot modify items belonging to another restaurant.")
             category = serializer.validated_data.get('category')
-            if category and managed_restaurant and category.restaurant != managed_restaurant:
-                from rest_framework.exceptions import ValidationError
+            if category and category.restaurant != managed_restaurant:
                 raise ValidationError("You cannot move items to a category belonging to another restaurant.")
         serializer.save()
 
@@ -547,10 +574,10 @@ class BranchItemAvailabilityView(generics.GenericAPIView):
 
         restaurant = menu_item.category.restaurant
         branch = None
-        if branch_id:
+        if branch_id is not None and str(branch_id).strip() != '':
             try:
                 branch = Branch.objects.get(id=branch_id, restaurant=restaurant)
-            except Branch.DoesNotExist:
+            except (Branch.DoesNotExist, ValueError, TypeError):
                 return Response({'error': f'Branch #{branch_id} not found for this restaurant.'}, status=404)
 
         user = request.user
@@ -558,23 +585,26 @@ class BranchItemAvailabilityView(generics.GenericAPIView):
             from config.admin_utils import get_managed_branch, get_managed_restaurant
             managed_branch = get_managed_branch(user)
             managed_restaurant = get_managed_restaurant(user)
-            has_permission = False
-            if branch and managed_branch and managed_branch.id == branch.id:
-                has_permission = True
-            elif managed_restaurant and restaurant.id == managed_restaurant.id:
-                has_permission = True
-            elif user.is_staff and (
-                user.groups.filter(name__icontains=restaurant.slug).exists() or
-                (hasattr(user, 'manager_profile') and user.manager_profile and (
-                    (branch and user.manager_profile.branch_id == branch.id) or
-                    (user.manager_profile.restaurant_id == restaurant.id) or
-                    (managed_branch and managed_branch.restaurant_id == restaurant.id)
-                ))
-            ):
-                has_permission = True
+            exact_group_match = user.groups.filter(name=f"manager_{restaurant.slug}").exists()
 
-            if not has_permission:
-                return Response({'error': 'You do not have management permissions for this restaurant/branch.'}, status=403)
+            if managed_branch is not None:
+                if not branch or branch.id != managed_branch.id:
+                    return Response(
+                        {'error': 'You do not have management permissions for this restaurant/branch.'},
+                        status=403
+                    )
+            else:
+                has_brand_perm = bool(
+                    user.is_staff and (
+                        (managed_restaurant is not None and managed_restaurant.id == restaurant.id) or
+                        exact_group_match
+                    )
+                )
+                if not has_brand_perm:
+                    return Response(
+                        {'error': 'You do not have management permissions for this restaurant/branch.'},
+                        status=403
+                    )
 
         if branch:
             override, created = BranchMenuItemAvailability.objects.update_or_create(
@@ -638,8 +668,9 @@ class RestaurantReviewViewSet(viewsets.ModelViewSet):
         return qs.order_by('-created_at')
 
     def create(self, request, *args, **kwargs):
-        from rest_framework.exceptions import ValidationError
+        from rest_framework.exceptions import ValidationError, PermissionDenied
         from orders.models import Order
+        import hmac
 
         data = {k: v for k, v in request.data.items() if not hasattr(v, 'read')}
         order_id = data.get('order')
@@ -650,14 +681,33 @@ class RestaurantReviewViewSet(viewsets.ModelViewSet):
         order_obj = None
         restaurant_obj = None
 
-        if order_id:
+        if order_id is not None and str(order_id).strip() != '':
             try:
                 order_obj = Order.objects.get(id=order_id)
-            except Order.DoesNotExist:
+            except (Order.DoesNotExist, ValueError, TypeError):
                 raise ValidationError({'order': 'Order not found.'})
 
-            if order_obj.user and order_obj.user != request.user:
-                raise ValidationError({'order': 'You can only review your own orders.'})
+            raw_token = data.get('tracking_token') or request.query_params.get('tracking_token')
+            provided_token = str(raw_token).strip() if raw_token is not None else ''
+            if provided_token.lower() in ('', 'none', 'null', 'undefined'):
+                provided_token = ''
+            order_token = str(order_obj.tracking_token).strip() if getattr(order_obj, 'tracking_token', None) else ''
+
+            is_owner = bool(
+                order_obj.user_id
+                and request.user
+                and request.user.is_authenticated
+                and order_obj.user_id == request.user.id
+            )
+            is_super = bool(request.user and request.user.is_authenticated and request.user.is_superuser)
+            has_valid_token = bool(
+                order_token
+                and provided_token
+                and hmac.compare_digest(order_token.lower(), provided_token.lower())
+            )
+
+            if not (is_owner or is_super or has_valid_token):
+                raise PermissionDenied("You do not have permission to review this order.")
 
             if order_obj.status != 'delivered':
                 raise ValidationError({'order': 'You can only review delivered orders.'})
@@ -1075,7 +1125,7 @@ class RestaurantMediaPostViewSet(viewsets.ModelViewSet):
             )
 
         data['media_url'] = media_info['media_url']
-        data['thumbnail_url'] = media_info.get('thumbnail_url', '') or data.get('thumbnail_url', '')
+        data['thumbnail_url'] = media_info.get('thumbnail_url', '')
         data['media_type'] = media_info.get('media_type', media_type)
 
         serializer = self.get_serializer(data=data)

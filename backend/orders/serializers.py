@@ -31,6 +31,51 @@ class OrderCreateItemSerializer(serializers.Serializer):
     selected_options = serializers.JSONField(required=False, default=list)
 
 
+def _resolve_order_item_options(menu_item, selected_opts):
+    """Validate client-supplied item options against DB MenuItem.options and sum modifiers."""
+    db_options = menu_item.options or []
+    if isinstance(db_options, dict):
+        db_options = db_options.get('addons') or db_options.get('options') or []
+    if not isinstance(db_options, list):
+        db_options = []
+
+    price_modifier_sum = Decimal('0.00')
+    sanitized_selected_options = []
+
+    for opt in (selected_opts or []):
+        if isinstance(opt, dict) and opt.get('name'):
+            opt_name_clean = str(opt.get('name', '')).strip().lower()
+            matched_db_opt = next(
+                (
+                    o for o in db_options
+                    if isinstance(o, dict) and str(o.get('name', '')).strip().lower() == opt_name_clean
+                ),
+                None,
+            )
+            if matched_db_opt:
+                try:
+                    mod_val = float(matched_db_opt.get('price_modifier', 0) or 0)
+                    mod_dec = Decimal(str(max(0.0, mod_val)))
+                    price_modifier_sum += mod_dec
+                    sanitized_selected_options.append({
+                        'name': matched_db_opt.get('name', opt.get('name')),
+                        'price_modifier': float(mod_dec),
+                    })
+                except (ValueError, TypeError):
+                    sanitized_selected_options.append({
+                        'name': opt.get('name'),
+                        'price_modifier': 0.0,
+                    })
+            else:
+                # Not found in DB options — preserve name if user customized, but strictly zero price_modifier
+                sanitized_selected_options.append({
+                    'name': opt.get('name'),
+                    'price_modifier': 0.0,
+                })
+
+    return price_modifier_sum, sanitized_selected_options
+
+
 class OrderCreateSerializer(serializers.ModelSerializer):
     items = OrderCreateItemSerializer(many=True, write_only=True)
     use_loyalty_points = serializers.BooleanField(required=False, default=False, write_only=True)
@@ -62,7 +107,7 @@ class OrderCreateSerializer(serializers.ModelSerializer):
             'items', 'subtotal', 'delivery_fee', 'discount', 'total',
             'use_loyalty_points', 'points_to_redeem', 'coupon_code'
         )
-        read_only_fields = ('id', 'tracking_token', 'subtotal', 'delivery_fee', 'discount', 'total')
+        read_only_fields = ('id', 'display_order_id', 'tracking_token', 'subtotal', 'delivery_fee', 'discount', 'total')
 
     def validate(self, attrs):
         """
@@ -146,6 +191,8 @@ class OrderCreateSerializer(serializers.ModelSerializer):
 
         items = attrs.get('items', [])
         from restaurants.models import BranchMenuItemAvailability
+        validated_items = []
+        gross_subtotal = Decimal('0.00')
         for item_data in items:
             menu_item = item_data['menu_item']
             if not menu_item.is_available:
@@ -164,38 +211,30 @@ class OrderCreateSerializer(serializers.ModelSerializer):
                         f"Please remove it from your cart and try again."
                     )
 
+            price_modifier_sum, _ = _resolve_order_item_options(
+                menu_item, item_data.get('selected_options', [])
+            )
+            quantity = item_data['quantity']
+            gross_subtotal += (menu_item.price + price_modifier_sum) * quantity
+            validated_items.append((menu_item, quantity, price_modifier_sum))
+
         # Minimum order amount validation & subtotal calculation with active flash deals
         from promotions.deal_engine import resolve_active_deal_for_item
         b_id = branch.id if branch else None
         subtotal = Decimal('0.00')
-        for item in items:
-            menu_item = item['menu_item']
-            deal = resolve_active_deal_for_item(menu_item, order_mode=ord_type_val, branch_id=b_id)
+        for menu_item, quantity, price_modifier_sum in validated_items:
+            deal = resolve_active_deal_for_item(
+                menu_item,
+                order_mode=ord_type_val,
+                branch_id=b_id,
+                order_subtotal=gross_subtotal,
+            )
             if deal and deal.get('discount_amount', 0) > 0:
                 item_price = Decimal(str(deal['discounted_price']))
             else:
                 item_price = menu_item.price
-            selected_opts = item.get('selected_options', [])
-            
-            db_options = menu_item.options or []
-            if isinstance(db_options, dict):
-                db_options = db_options.get('addons') or db_options.get('options') or []
-            if not isinstance(db_options, list):
-                db_options = []
-
-            price_modifier_sum = Decimal('0.00')
-            for opt in selected_opts:
-                if isinstance(opt, dict) and opt.get('name'):
-                    opt_name_clean = str(opt.get('name', '')).strip().lower()
-                    matched_db_opt = next((o for o in db_options if isinstance(o, dict) and str(o.get('name', '')).strip().lower() == opt_name_clean), None)
-                    if matched_db_opt:
-                        try:
-                            mod_val = float(matched_db_opt.get('price_modifier', 0) or 0)
-                            price_modifier_sum += Decimal(str(max(0.0, mod_val)))
-                        except (ValueError, TypeError):
-                            pass
             item_price += price_modifier_sum
-            subtotal += item_price * item['quantity']
+            subtotal += item_price * quantity
 
         if restaurant and restaurant.min_order_amount > 0:
             if subtotal < restaurant.min_order_amount:
@@ -354,11 +393,10 @@ class OrderCreateSerializer(serializers.ModelSerializer):
             branch_obj = validated_data.get('branch')
             b_id = branch_obj.id if branch_obj else None
 
-            subtotal = Decimal('0.00')
+            # Pass 1: Validate every item & branch stock, sanitize DB options, and compute exact gross_subtotal
+            from restaurants.models import BranchMenuItemAvailability
+            prepared_items = []
             gross_subtotal = Decimal('0.00')
-            total_flash_discount = Decimal('0.00')
-            order_items_to_create = []
-            applied_flash_deals = []
 
             for item_data in items_data:
                 menu_item = item_data['menu_item']
@@ -375,7 +413,6 @@ class OrderCreateSerializer(serializers.ModelSerializer):
                     )
 
                 if branch_obj:
-                    from restaurants.models import BranchMenuItemAvailability
                     branch_override = BranchMenuItemAvailability.objects.filter(
                         branch=branch_obj,
                         menu_item=menu_item
@@ -385,13 +422,39 @@ class OrderCreateSerializer(serializers.ModelSerializer):
                             f"'{menu_item.name}' is currently out of stock at {branch_obj.name}."
                         )
 
-                # Resolve active flash deal BEFORE computing subtotal and total
+                price_modifier_sum, sanitized_selected_options = _resolve_order_item_options(
+                    menu_item, item_data.get('selected_options', [])
+                )
+                base_price = menu_item.price
+                gross_subtotal += (base_price + price_modifier_sum) * quantity
+
+                prepared_items.append({
+                    'menu_item': menu_item,
+                    'quantity': quantity,
+                    'base_price': base_price,
+                    'price_modifier_sum': price_modifier_sum,
+                    'special_notes': item_data.get('special_notes', ''),
+                    'selected_options': sanitized_selected_options,
+                })
+
+            # Pass 2: Resolve per-item Flash Deals against gross_subtotal (enforcing min_subtotal)
+            subtotal = Decimal('0.00')
+            total_flash_discount = Decimal('0.00')
+            order_items_to_create = []
+            applied_flash_deals = []
+
+            for prep in prepared_items:
+                menu_item = prep['menu_item']
+                quantity = prep['quantity']
+                base_price = prep['base_price']
+                price_modifier_sum = prep['price_modifier_sum']
+
                 active_deal_info = resolve_active_deal_for_item(
                     menu_item,
                     order_mode=ord_type,
-                    branch_id=b_id
+                    branch_id=b_id,
+                    order_subtotal=gross_subtotal,
                 )
-                base_price = menu_item.price
                 item_flash_saving = Decimal('0.00')
                 if active_deal_info and active_deal_info.get('discount_amount', 0) > 0:
                     item_flash_saving = Decimal(str(active_deal_info['discount_amount']))
@@ -402,48 +465,10 @@ class OrderCreateSerializer(serializers.ModelSerializer):
                             'discount_amount': item_flash_saving * quantity,
                         })
 
-                # Line-item unit price after flash deal deduction
-                unit_price = max(Decimal('0.00'), base_price - item_flash_saving)
-
-                selected_opts = item_data.get('selected_options', [])
-                db_options = menu_item.options or []
-                if isinstance(db_options, dict):
-                    db_options = db_options.get('addons') or db_options.get('options') or []
-                if not isinstance(db_options, list):
-                    db_options = []
-
-                price_modifier_sum = Decimal('0.00')
-                sanitized_selected_options = []
-
-                for opt in selected_opts:
-                    if isinstance(opt, dict) and opt.get('name'):
-                        opt_name_clean = str(opt.get('name', '')).strip().lower()
-                        matched_db_opt = next((o for o in db_options if isinstance(o, dict) and str(o.get('name', '')).strip().lower() == opt_name_clean), None)
-                        if matched_db_opt:
-                            try:
-                                mod_val = float(matched_db_opt.get('price_modifier', 0) or 0)
-                                mod_dec = Decimal(str(max(0.0, mod_val)))
-                                price_modifier_sum += mod_dec
-                                sanitized_selected_options.append({
-                                    'name': matched_db_opt.get('name', opt.get('name')),
-                                    'price_modifier': float(mod_dec)
-                                })
-                            except (ValueError, TypeError):
-                                sanitized_selected_options.append({
-                                    'name': opt.get('name'),
-                                    'price_modifier': 0.0
-                                })
-                        else:
-                            # Not found in DB options — preserve name if user customized, but strictly zero price_modifier
-                            sanitized_selected_options.append({
-                                'name': opt.get('name'),
-                                'price_modifier': 0.0
-                            })
-
-                unit_price += price_modifier_sum
+                # Line-item unit price after flash deal deduction + validated add-ons
+                unit_price = max(Decimal('0.00'), base_price - item_flash_saving) + price_modifier_sum
                 total_price = unit_price * quantity
                 subtotal += total_price
-                gross_subtotal += (base_price + price_modifier_sum) * quantity
                 total_flash_discount += (item_flash_saving * quantity)
 
                 order_items_to_create.append({
@@ -451,8 +476,8 @@ class OrderCreateSerializer(serializers.ModelSerializer):
                     'quantity': quantity,
                     'unit_price': unit_price,
                     'total_price': total_price,
-                    'special_notes': item_data.get('special_notes', ''),
-                    'selected_options': sanitized_selected_options
+                    'special_notes': prep['special_notes'],
+                    'selected_options': prep['selected_options'],
                 })
 
             delivery_fee = restaurant.delivery_fee

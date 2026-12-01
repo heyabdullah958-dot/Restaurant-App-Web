@@ -9,8 +9,10 @@ from io import StringIO
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.contrib.auth.tokens import default_token_generator
 from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.test import override_settings
 from django.utils import timezone
@@ -22,15 +24,17 @@ from rest_framework.test import APITestCase
 from config.models import AdminAuditLog
 from orders.models import BranchCashRegister, Order
 from payments.models import Payment
-from promotions.models import Coupon, FlashDeal
+from promotions.models import Coupon, FlashDeal, FlashDealRedemption
 from restaurants.models import (
     Branch,
+    BranchMenuItemAvailability,
     BranchRider,
     MenuCategory,
     MenuItem,
     PlatformSettings,
     Restaurant,
     RestaurantMediaPost,
+    RestaurantReview,
 )
 from users.models import LoyaltyTransaction, ManagerProfile
 
@@ -707,3 +711,528 @@ class SecurityAudit2026Tests(APITestCase):
             )
             statuses.append(r.status_code)
         self.assertIn(429, statuses)
+
+    # 11. V-01: Restaurant create/delete locked to superuser & random manager password on signal
+    def test_11_v01_restaurant_create_delete_superuser_only_and_random_manager_password(self):
+        payload = {
+            'name': 'Phase 38 Bistro',
+            'slug': 'phase38bistro',
+            'cuisine_type': 'BBQ',
+            'address': '100 Main Blvd, Lahore',
+            'city': 'Lahore',
+            'phone': '03001112233',
+            'opens_at': '09:00:00',
+            'closes_at': '23:00:00',
+        }
+        for actor in (self.mgr_a1, self.unassigned_staff):
+            self.client.force_authenticate(user=actor)
+            self.assertEqual(self.client.post('/api/admin/restaurants/', payload, format='json').status_code, 403)
+            self.assertEqual(self.client.delete(f'/api/admin/restaurants/{self.brand_a.id}/').status_code, 403)
+
+        self.client.force_authenticate(user=self.super_admin)
+        create_res = self.client.post('/api/admin/restaurants/', payload, format='json')
+        self.assertEqual(create_res.status_code, 201, create_res.data)
+        new_rest_id = create_res.data['id']
+
+        auto_mgr = User.objects.get(username='manager_phase38bistro')
+        self.assertFalse(auto_mgr.check_password('phase38bistro@2025'))
+        self.assertTrue(auto_mgr.must_change_password)
+        self.assertIsNotNone(auto_mgr.password_changed_at)
+        self.assertTrue(auto_mgr.is_staff)
+        self.assertTrue(auto_mgr.is_active)
+
+        del_res = self.client.delete(f'/api/admin/restaurants/{new_rest_id}/')
+        self.assertEqual(del_res.status_code, 204)
+
+    # 12. V-02: Unassigned is_staff=True rejected 403 on POST/PATCH /api/admin/menu-items/
+    def test_12_v02_unassigned_staff_menu_items_and_cross_brand_category_blocked(self):
+        self.client.force_authenticate(user=self.unassigned_staff)
+        post_res = self.client.post(
+            '/api/admin/menu-items/',
+            {'category': self.cat_a.id, 'name': 'Rogue Dish', 'price': '100.00'},
+            format='json',
+        )
+        self.assertEqual(post_res.status_code, 403)
+        patch_res = self.client.patch(
+            f'/api/admin/menu-items/{self.item_a.id}/',
+            {'price': '1.00'},
+            format='json',
+        )
+        self.assertEqual(patch_res.status_code, 403)
+        self.item_a.refresh_from_db()
+        self.assertEqual(self.item_a.price, Decimal('1000.00'))
+
+        self.client.force_authenticate(user=self.mgr_a1)
+        cross_create = self.client.post(
+            '/api/admin/menu-items/',
+            {'category': self.cat_b.id, 'name': 'Cross Brand Dish', 'price': '200.00'},
+            format='json',
+        )
+        self.assertEqual(cross_create.status_code, 400)
+        cross_patch = self.client.patch(
+            f'/api/admin/menu-items/{self.item_a.id}/',
+            {'category': self.cat_b.id},
+            format='json',
+        )
+        self.assertEqual(cross_patch.status_code, 400)
+        self.assertEqual(
+            self.client.patch(f'/api/admin/menu-items/{self.item_b.id}/', {'price': '1.00'}, format='json').status_code,
+            404,
+        )
+        own_patch = self.client.patch(
+            f'/api/admin/menu-items/{self.item_a.id}/',
+            {'price': '1050.00'},
+            format='json',
+        )
+        self.assertEqual(own_patch.status_code, 200)
+
+    # 13. V-03: Single-branch manager cannot toggle sibling/brand-wide; exact group matching enforced
+    def test_13_v03_branch_item_availability_strict_branch_and_exact_group_match(self):
+        self.client.force_authenticate(user=self.mgr_a1)
+        sibling_res = self.client.post(
+            '/api/restaurants/branch-item-availability/',
+            {'branch_id': self.branch_a2.id, 'menu_item_id': self.item_a.id, 'is_available': False},
+            format='json',
+        )
+        self.assertEqual(sibling_res.status_code, 403)
+
+        brand_wide_res = self.client.post(
+            '/api/restaurants/branch-item-availability/',
+            {'menu_item_id': self.item_a.id, 'is_available': False},
+            format='json',
+        )
+        self.assertEqual(brand_wide_res.status_code, 403)
+        self.item_a.refresh_from_db()
+        self.assertTrue(self.item_a.is_available)
+
+        own_res = self.client.post(
+            '/api/restaurants/branch-item-availability/',
+            {'branch_id': self.branch_a1.id, 'menu_item_id': self.item_a.id, 'is_available': False},
+            format='json',
+        )
+        self.assertEqual(own_res.status_code, 200)
+        override = BranchMenuItemAvailability.objects.get(branch=self.branch_a1, menu_item=self.item_a)
+        self.assertFalse(override.is_available)
+
+        # Substring group collision check: 'stop' is a substring of 'manager_tandooristoppk'
+        short_brand = Restaurant.objects.create(
+            name='Stop Cafe',
+            slug='stop',
+            cuisine_type='Cafe',
+            address='Gulberg',
+            city='Lahore',
+            phone='03004445566',
+            is_active=True,
+            opens_at=time(0, 0),
+            closes_at=time(23, 59),
+        )
+        short_cat = MenuCategory.objects.create(restaurant=short_brand, name='Drinks', is_active=True)
+        short_item = MenuItem.objects.create(category=short_cat, name='Iced Latte', price=Decimal('450.00'), is_available=True)
+
+        group_only_mgr = User.objects.create_user(
+            username='group_only_ts', email='gots@getfoodpk.com', password='MgrPassword!2026', is_staff=True
+        )
+        ts_group, _ = Group.objects.get_or_create(name='manager_tandooristoppk')
+        group_only_mgr.groups.add(ts_group)
+        self.client.force_authenticate(user=group_only_mgr)
+        self.assertEqual(
+            self.client.post(
+                '/api/restaurants/branch-item-availability/',
+                {'menu_item_id': short_item.id, 'is_available': False},
+                format='json',
+            ).status_code,
+            403,
+        )
+
+        self.client.force_authenticate(user=self.unassigned_staff)
+        self.assertEqual(
+            self.client.post(
+                '/api/restaurants/branch-item-availability/',
+                {'branch_id': self.branch_a1.id, 'menu_item_id': self.item_a.id, 'is_available': False},
+                format='json',
+            ).status_code,
+            403,
+        )
+
+    # 14. V-04: display_order_id read-only on create; numeric lookup prioritizes pk without 500
+    def test_14_v04_display_order_id_readonly_and_numeric_lookup_precedence(self):
+        self.client.force_authenticate(user=self.cust1)
+        create_res = self.client.post(
+            '/api/orders/',
+            {
+                'restaurant': self.brand_a.id,
+                'branch': self.branch_a1.id,
+                'order_type': 'DELIVERY',
+                'delivery_address': 'Block H Johar Town',
+                'guest_phone': '03009998877',
+                'payment_method': 'cod',
+                'display_order_id': str(self.order_a1.id),
+                'items': [{'menu_item': self.item_a.id, 'quantity': 1}],
+            },
+            format='json',
+        )
+        self.assertEqual(create_res.status_code, 201, create_res.data)
+        created_id = create_res.data['data']['id']
+        created_disp = create_res.data['data']['display_order_id']
+        self.assertNotEqual(created_disp, str(self.order_a1.id))
+        self.assertTrue(created_disp.startswith('TS-'))
+
+        # Force a colliding display_order_id in DB and confirm numeric pk takes precedence without 500
+        Order.objects.create(
+            user=self.cust2,
+            restaurant=self.brand_b,
+            branch=self.branch_b1,
+            display_order_id=str(self.order_a1.id),
+            guest_name='Collision Order',
+            guest_phone='03005554433',
+            delivery_address='DHA Phase 1',
+            subtotal=Decimal('750.00'),
+            total=Decimal('850.00'),
+        )
+
+        self.client.force_authenticate(user=None)
+        track_res = self.client.get(f'/api/orders/{self.order_a1.id}/track/')
+        self.assertEqual(track_res.status_code, 200)
+        self.assertEqual(track_res.data['data']['id'], self.order_a1.id)
+
+        self.client.force_authenticate(user=self.cust1)
+        detail_res = self.client.get(f'/api/orders/{self.order_a1.id}/')
+        self.assertEqual(detail_res.status_code, 200)
+        self.assertEqual(detail_res.data['id'], self.order_a1.id)
+
+        self.client.force_authenticate(user=self.mgr_a1)
+        assign_res = self.client.post(
+            f'/api/orders/{self.order_a1.id}/assign-rider/',
+            {'rider_id': self.rider_a1.id},
+            format='json',
+        )
+        self.assertEqual(assign_res.status_code, 200)
+
+        disp_track_res = self.client.get(f'/api/orders/{created_disp}/track/')
+        self.assertEqual(disp_track_res.status_code, 200)
+        self.assertEqual(disp_track_res.data['data']['id'], created_id)
+
+    # 15. V-05 & C-04: Dine-in posts enforce Cloudinary HTTPS URLs, ignore spoofed thumbnails, and verify magic bytes
+    @override_settings(_CLOUDINARY_ACTIVE=True, CLOUDINARY_CLOUD_NAME='qodsfm34', CLOUDINARY_API_KEY='k')
+    def test_15_v05_c04_dine_in_posts_url_validation_spoofed_thumbnail_and_magic_bytes(self):
+        self.client.force_authenticate(user=self.mgr_a1)
+
+        # POST ignores raw spoofed thumbnail_url and derives safe Cloudinary poster
+        post_res = self.client.post(
+            '/api/dine-in-posts/',
+            {
+                'title': 'Sizzling Tikka',
+                'media_type': 'VIDEO',
+                'media_url': 'https://res.cloudinary.com/qodsfm34/video/upload/v1/foodsphere/reels/tikka.mp4',
+                'thumbnail_url': 'https://evil.com/phish.jpg',
+            },
+            format='json',
+        )
+        self.assertEqual(post_res.status_code, 201, post_res.data)
+        post = RestaurantMediaPost.objects.get(pk=post_res.data['id'])
+        self.assertNotIn('evil.com', post.thumbnail_url)
+        self.assertIn('/video/upload/so_0,f_jpg,q_auto,w_600/', post.thumbnail_url)
+
+        # PATCH rejects non-Cloudinary / insecure media_url and thumbnail_url
+        for bad_patch in (
+            {'media_url': 'https://evil.com/evil.mp4'},
+            {'media_url': 'http://res.cloudinary.com/qodsfm34/video/upload/v1/tikka.mp4'},
+            {'thumbnail_url': 'https://evil.com/evil.jpg'},
+            {'thumbnail_url': 'javascript:alert(1)'},
+        ):
+            r = self.client.patch(f'/api/dine-in-posts/{post.id}/', bad_patch, format='json')
+            self.assertEqual(r.status_code, 400, bad_patch)
+
+        # Spoofed/extensionless uploads fail cleanly with 400
+        bad_uploads = [
+            ('VIDEO', SimpleUploadedFile('evil.mp4', b'not-a-mp4' + b'\x00' * 32, content_type='video/mp4')),
+            ('VIDEO', SimpleUploadedFile('evil.mp4', b'\x89PNG\r\n\x1a\n' + b'\x00' * 32, content_type='video/mp4')),
+            ('VIDEO', SimpleUploadedFile('evil', b'\x00\x00\x00\x18ftypmp42' + b'\x00' * 32, content_type='video/mp4')),
+            ('IMAGE', SimpleUploadedFile('evil.jpg', b'\x89PNG\r\n\x1a\n' + b'\x00' * 32, content_type='image/png')),
+        ]
+        for mtype, fobj in bad_uploads:
+            up_res = self.client.post(
+                '/api/dine-in-posts/',
+                {'title': 'Spoofed Upload', 'media_type': mtype, 'media_file': fobj},
+                format='multipart',
+            )
+            self.assertEqual(up_res.status_code, 400, fobj.name)
+
+        # Legitimate MP4 header passes cleanly
+        valid_mp4 = SimpleUploadedFile('valid.mp4', b'\x00\x00\x00\x18ftypmp42' + b'\x00' * 32, content_type='video/mp4')
+        with patch('cloudinary.uploader.upload_large', return_value={
+            'secure_url': 'https://res.cloudinary.com/qodsfm34/video/upload/v1/foodsphere/dine_in_videos/valid.mp4',
+            'public_id': 'foodsphere/dine_in_videos/valid',
+        }):
+            ok_res = self.client.post(
+                '/api/dine-in-posts/',
+                {'title': 'Real MP4', 'media_type': 'VIDEO', 'media_file': valid_mp4},
+                format='multipart',
+            )
+        self.assertEqual(ok_res.status_code, 201, ok_res.data)
+
+    # 16. V-06: Duplicate email blocked, google_sub locks email, first Google bind revokes prior JWTs
+    def test_16_v06_profile_email_uniqueness_google_lock_and_token_revocation_on_bind(self):
+        login_res = self.client.post(
+            '/api/auth/login/',
+            {'username': 'cust1', 'password': 'CustPassword!2026'},
+            format='json',
+        )
+        self.assertEqual(login_res.status_code, 200)
+        old_access = login_res.data['access']
+        old_refresh = login_res.data['refresh']
+
+        # Duplicate email via PATCH /api/users/profile/ returns 400
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {old_access}')
+        dup_res = self.client.patch('/api/users/profile/', {'email': 'CUST2@EXAMPLE.COM'}, format='json')
+        self.assertEqual(dup_res.status_code, 400)
+        self.cust1.refresh_from_db()
+        self.assertEqual(self.cust1.email, 'cust1@example.com')
+
+        # First-time verified Google email bind revokes prior JWTs immediately
+        self.client.credentials()
+        mock_claims = {
+            'aud': 'client.apps.googleusercontent.com',
+            'iss': 'https://accounts.google.com',
+            'email_verified': True,
+            'sub': 'google-sub-cust1-unique',
+            'email': 'cust1@example.com',
+            'given_name': 'Alice',
+        }
+        with override_settings(
+            GOOGLE_WEB_CLIENT_ID='client.apps.googleusercontent.com',
+            GOOGLE_ALLOWED_CLIENT_IDS=['client.apps.googleusercontent.com'],
+        ):
+            with patch('google.oauth2.id_token.verify_oauth2_token', return_value=mock_claims):
+                g_res = self.client.post('/api/auth/google/', {'id_token': 'valid.google.id.token'}, format='json')
+        self.assertEqual(g_res.status_code, 200, g_res.data)
+        new_access = g_res.data['data']['tokens']['access']
+
+        # Old access and refresh tokens must be rejected (401) immediately
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {old_access}')
+        self.assertEqual(self.client.get('/api/users/profile/').status_code, 401)
+        self.client.credentials()
+        self.assertEqual(self.client.post('/api/auth/refresh/', {'refresh': old_refresh}, format='json').status_code, 401)
+
+        # New Google-linked account cannot change email via profile PATCH
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {new_access}')
+        change_email_res = self.client.patch('/api/users/profile/', {'email': 'newowner@example.com'}, format='json')
+        self.assertEqual(change_email_res.status_code, 400)
+        self.cust1.refresh_from_db()
+        self.assertEqual(self.cust1.email, 'cust1@example.com')
+        self.assertEqual(self.cust1.google_sub, 'google-sub-cust1-unique')
+
+        ok_phone_res = self.client.patch('/api/users/profile/', {'phone': '03001119988'}, format='json')
+        self.assertEqual(ok_phone_res.status_code, 200)
+
+    # 17. V-07: Rejected out_for_delivery -> cancelled PATCH never refunds/inflates loyalty points
+    def test_17_v07_rejected_order_cancellation_does_not_refund_loyalty_points(self):
+        LoyaltyTransaction.objects.create(
+            user=self.cust1,
+            order=self.order_a1,
+            points=-50,
+            transaction_type='redeemed',
+            description='Redeemed 50 pts on order_a1',
+        )
+        pts_before = self.cust1.loyalty_points
+        tx_count_before = LoyaltyTransaction.objects.filter(order=self.order_a1).count()
+
+        for actor in (self.mgr_a1, self.super_admin):
+            self.client.force_authenticate(user=actor)
+            res = self.client.patch(
+                f'/api/orders/{self.order_a1.id}/',
+                {'status': 'cancelled', 'cancellation_reason': 'Attempt cancel out_for_delivery'},
+                format='json',
+            )
+            self.assertEqual(res.status_code, 400)
+            self.cust1.refresh_from_db()
+            self.order_a1.refresh_from_db()
+            self.assertEqual(self.cust1.loyalty_points, pts_before)
+            self.assertEqual(LoyaltyTransaction.objects.filter(order=self.order_a1).count(), tx_count_before)
+            self.assertEqual(self.order_a1.status, 'out_for_delivery')
+
+    # 18. C-01: Brand A manager cannot attach Brand B menu_items/categories to FlashDeal
+    def test_18_c01_flash_deal_cross_brand_items_and_categories_blocked(self):
+        now = timezone.now()
+        base_payload = {
+            'title': 'Cross Brand Exploit Deal',
+            'deal_type': 'flat',
+            'discount_value': '100.00',
+            'timing_type': 'ONE_TIME',
+            'start_time': (now - timedelta(hours=1)).isoformat(),
+            'end_time': (now + timedelta(hours=2)).isoformat(),
+            'is_active': True,
+        }
+        self.client.force_authenticate(user=self.mgr_a1)
+
+        bad_payloads = [
+            {**base_payload, 'item_scope_type': 'SPECIFIC_ITEMS', 'menu_items': [self.item_b.id]},
+            {**base_payload, 'restaurant': self.brand_b.id, 'item_scope_type': 'SPECIFIC_ITEMS', 'menu_items': [self.item_b.id]},
+            {**base_payload, 'restaurant': self.brand_a.id, 'item_scope_type': 'CATEGORY', 'categories': [self.cat_b.id]},
+            {**base_payload, 'item_scope_type': 'CATEGORY', 'categories': [self.cat_b.id]},
+        ]
+        for payload in bad_payloads:
+            res = self.client.post('/api/flash-deals/', payload, format='json')
+            self.assertEqual(res.status_code, 400, payload)
+
+        ok_res = self.client.post(
+            '/api/flash-deals/',
+            {**base_payload, 'restaurant': self.brand_a.id, 'item_scope_type': 'SPECIFIC_ITEMS', 'menu_items': [self.item_a.id]},
+            format='json',
+        )
+        self.assertEqual(ok_res.status_code, 201, ok_res.data)
+
+    # 19. C-02: FlashDeal.min_subtotal enforced against cart gross_subtotal at checkout
+    def test_19_c02_flash_deal_min_subtotal_enforced_at_checkout(self):
+        now = timezone.now()
+        deal = FlashDeal.objects.create(
+            title='Min 2000 Deal',
+            deal_type='flat',
+            discount_value=Decimal('200.00'),
+            min_subtotal=Decimal('2000.00'),
+            restaurant=self.brand_a,
+            branch=self.branch_a1,
+            item_scope_type='SPECIFIC_ITEMS',
+            timing_type='ONE_TIME',
+            start_time=now - timedelta(hours=1),
+            end_time=now + timedelta(hours=2),
+            is_active=True,
+        )
+        deal.menu_items.add(self.item_a)
+
+        self.client.force_authenticate(user=self.cust1)
+        # Cart gross_subtotal = 1000 < 2000 -> deal skipped, 0 FlashDealRedemption
+        res_below = self.client.post(
+            '/api/orders/',
+            {
+                'restaurant': self.brand_a.id,
+                'branch': self.branch_a1.id,
+                'order_type': 'DELIVERY',
+                'delivery_address': 'Block H Johar Town',
+                'guest_phone': '03009998877',
+                'payment_method': 'cod',
+                'items': [{'menu_item': self.item_a.id, 'quantity': 1}],
+            },
+            format='json',
+        )
+        self.assertEqual(res_below.status_code, 201, res_below.data)
+        order_below = Order.objects.get(pk=res_below.data['data']['id'])
+        self.assertEqual(order_below.subtotal, Decimal('1000.00'))
+        self.assertEqual(order_below.discount, Decimal('0.00'))
+        self.assertEqual(order_below.total, Decimal('1150.00'))
+        self.assertEqual(FlashDealRedemption.objects.filter(order=order_below).count(), 0)
+
+        # Cart gross_subtotal = 2000 >= 2000 -> deal applied cleanly
+        res_above = self.client.post(
+            '/api/orders/',
+            {
+                'restaurant': self.brand_a.id,
+                'branch': self.branch_a1.id,
+                'order_type': 'DELIVERY',
+                'delivery_address': 'Block H Johar Town',
+                'guest_phone': '03009998877',
+                'payment_method': 'cod',
+                'items': [{'menu_item': self.item_a.id, 'quantity': 2}],
+            },
+            format='json',
+        )
+        self.assertEqual(res_above.status_code, 201, res_above.data)
+        order_above = Order.objects.get(pk=res_above.data['data']['id'])
+        self.assertEqual(order_above.subtotal, Decimal('2000.00'))
+        self.assertEqual(order_above.discount, Decimal('400.00'))
+        self.assertEqual(order_above.total, Decimal('1750.00'))
+        self.assertEqual(FlashDealRedemption.objects.filter(order=order_above, flash_deal=deal).count(), 1)
+
+        # min_subtotal=0 applies cleanly at 1000
+        deal.min_subtotal = Decimal('0.00')
+        deal.save(update_fields=['min_subtotal'])
+        res_zero_min = self.client.post(
+            '/api/orders/',
+            {
+                'restaurant': self.brand_a.id,
+                'branch': self.branch_a1.id,
+                'order_type': 'DELIVERY',
+                'delivery_address': 'Block H Johar Town',
+                'guest_phone': '03009998877',
+                'payment_method': 'cod',
+                'items': [{'menu_item': self.item_a.id, 'quantity': 1}],
+            },
+            format='json',
+        )
+        self.assertEqual(res_zero_min.status_code, 201, res_zero_min.data)
+        order_zero_min = Order.objects.get(pk=res_zero_min.data['data']['id'])
+        self.assertEqual(order_zero_min.discount, Decimal('200.00'))
+        self.assertEqual(FlashDealRedemption.objects.filter(order=order_zero_min, flash_deal=deal).count(), 1)
+
+    # 20. C-03: Authenticated non-owner cannot review unlinked delivered guest order without matching tracking_token
+    def test_20_c03_guest_order_review_requires_valid_tracking_token(self):
+        guest_order = Order.objects.create(
+            user=None,
+            restaurant=self.brand_a,
+            branch=self.branch_a1,
+            guest_name='Walk-in Guest',
+            guest_phone='03007778899',
+            delivery_address='Guest Street 1',
+            subtotal=Decimal('1000.00'),
+            total=Decimal('1150.00'),
+            status='delivered',
+        )
+
+        self.client.force_authenticate(user=self.cust2)
+        for bad_payload in (
+            {'order': guest_order.id, 'rating': 5, 'comment': 'Hijacked review'},
+            {'order': guest_order.id, 'rating': 5, 'comment': 'Wrong token', 'tracking_token': 'wrong-token'},
+            {'order': guest_order.id, 'rating': 5, 'comment': 'Null token', 'tracking_token': 'null'},
+        ):
+            r = self.client.post(f'/api/restaurants/{self.brand_a.slug}/reviews/', bad_payload, format='json')
+            self.assertEqual(r.status_code, 403, bad_payload)
+        self.assertEqual(RestaurantReview.objects.filter(order=guest_order).count(), 0)
+
+        ok_res = self.client.post(
+            f'/api/restaurants/{self.brand_a.slug}/reviews/',
+            {
+                'order': guest_order.id,
+                'rating': 5,
+                'comment': 'Verified guest review',
+                'tracking_token': str(guest_order.tracking_token),
+            },
+            format='json',
+        )
+        self.assertEqual(ok_res.status_code, 201, ok_res.data)
+        self.assertEqual(RestaurantReview.objects.filter(order=guest_order).count(), 1)
+
+    # 21. R2: Deactivated manager rejected 401 on login, refresh, and protected endpoints
+    def test_21_r2_deactivated_manager_rejected_everywhere(self):
+        login_res = self.client.post(
+            '/api/auth/login/',
+            {'username': 'mgr_a1', 'password': 'MgrPassword!2026'},
+            format='json',
+        )
+        self.assertEqual(login_res.status_code, 200)
+        pre_access = login_res.data['access']
+        pre_refresh = login_res.data['refresh']
+
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {pre_access}')
+        self.assertEqual(self.client.get('/api/orders/').status_code, 200)
+
+        # Deactivate manager
+        self.mgr_a1.is_active = False
+        self.mgr_a1.save(update_fields=['is_active'])
+
+        # 1. Login rejected 401
+        self.client.credentials()
+        relogin = self.client.post(
+            '/api/auth/login/',
+            {'username': 'mgr_a1', 'password': 'MgrPassword!2026'},
+            format='json',
+        )
+        self.assertEqual(relogin.status_code, 401)
+
+        # 2. Refresh rejected 401
+        refresh_res = self.client.post('/api/auth/refresh/', {'refresh': pre_refresh}, format='json')
+        self.assertEqual(refresh_res.status_code, 401)
+
+        # 3. Protected endpoints reject pre-deactivation access token with 401
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {pre_access}')
+        for ep in ('/api/orders/', '/api/users/profile/', '/api/admin/restaurants/'):
+            self.assertEqual(self.client.get(ep).status_code, 401, ep)

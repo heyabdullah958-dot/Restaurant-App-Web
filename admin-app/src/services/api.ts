@@ -104,68 +104,128 @@ const getSecureStore = () => {
   return _secureStoreMod;
 };
 
-export const safeGetItem = async (key: string): Promise<string | null> => {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      const val = window.localStorage.getItem(key);
-      if (val !== null) return val;
-    }
-  } catch (e) {}
+const isValidStoredValue = (val: unknown): val is string =>
+  typeof val === 'string' && val.length > 0 && val !== 'null' && val !== 'undefined';
 
-  const secureStore = SENSITIVE_STORAGE_KEYS.has(key) ? getSecureStore() : null;
-  if (secureStore) {
+export const safeGetItem = async (key: string): Promise<string | null> => {
+  const isSensitiveNative = SENSITIVE_STORAGE_KEYS.has(key) && Platform.OS !== 'web';
+
+  if (!isSensitiveNative) {
     try {
-      const secVal = await secureStore.getItemAsync(key);
-      if (secVal !== null && secVal !== undefined) {
-        memoryStorage.set(key, secVal);
-        return secVal;
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const val = window.localStorage.getItem(key);
+        if (isValidStoredValue(val)) return val;
       }
+    } catch (e) {}
+  }
+
+  if (isSensitiveNative) {
+    const secureStore = getSecureStore();
+    if (secureStore) {
+      try {
+        const secVal = await secureStore.getItemAsync(key);
+        if (isValidStoredValue(secVal)) {
+          memoryStorage.set(key, secVal);
+          return secVal;
+        }
+        if (secVal !== null && secVal !== undefined) {
+          await secureStore.deleteItemAsync(key).catch(() => {});
+        }
+      } catch (err) {
+        if (__DEV__) console.warn('[safeGetItem] SecureStore read failed for key:', key, err);
+      }
+
       // Seamless one-way migration from legacy AsyncStorage -> SecureStore
-      const legacyVal = await AsyncStorage.getItem(key);
-      if (legacyVal !== null && legacyVal !== undefined) {
-        try {
-          await secureStore.setItemAsync(key, legacyVal, {
-            keychainAccessible: secureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-          });
+      try {
+        const legacyVal = await AsyncStorage.getItem(key);
+        if (isValidStoredValue(legacyVal)) {
+          memoryStorage.set(key, legacyVal);
+          try {
+            await secureStore.setItemAsync(key, legacyVal, {
+              keychainAccessible: secureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+            });
+          } catch (migErr) {
+            if (__DEV__) console.warn('[safeGetItem] SecureStore migration failed; keeping in memory only:', migErr);
+          } finally {
+            await AsyncStorage.removeItem(key).catch(() => {});
+          }
+          return legacyVal;
+        } else if (legacyVal !== null && legacyVal !== undefined) {
           await AsyncStorage.removeItem(key).catch(() => {});
-        } catch {}
-        memoryStorage.set(key, legacyVal);
-        return legacyVal;
+        }
+      } catch (err) {
+        if (__DEV__) console.warn('[safeGetItem] Legacy AsyncStorage read failed for key:', key, err);
       }
-    } catch {}
+    }
+
+    const memVal = memoryStorage.get(key);
+    return isValidStoredValue(memVal) ? memVal : null;
   }
 
   try {
     const val = await AsyncStorage.getItem(key);
-    if (val !== null) return val;
-  } catch (e) {}
+    if (isValidStoredValue(val)) return val;
+  } catch (e) {
+    if (__DEV__) console.warn('[safeGetItem] AsyncStorage read failed for key:', key, e);
+  }
 
-  return memoryStorage.get(key) || null;
+  const memVal = memoryStorage.get(key);
+  return isValidStoredValue(memVal) ? memVal : null;
 };
 
-export const safeSetItem = async (key: string, value: string): Promise<void> => {
-  memoryStorage.set(key, value);
+export const safeSetItem = async (
+  key: string,
+  value: string | null | undefined
+): Promise<void> => {
+  if (value === null || value === undefined || value === '') {
+    return safeRemoveItem(key);
+  }
 
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(key, value);
-    }
-  } catch (e) {}
+  const strValue = typeof value === 'string' ? value : String(value);
+  if (!strValue) {
+    return safeRemoveItem(key);
+  }
 
-  const secureStore = SENSITIVE_STORAGE_KEYS.has(key) ? getSecureStore() : null;
-  if (secureStore) {
+  const isSensitiveNative = SENSITIVE_STORAGE_KEYS.has(key) && Platform.OS !== 'web';
+  memoryStorage.set(key, strValue);
+
+  if (!isSensitiveNative) {
     try {
-      await secureStore.setItemAsync(key, value, {
-        keychainAccessible: secureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-      });
-      await AsyncStorage.removeItem(key).catch(() => {});
-      return;
-    } catch {}
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(key, strValue);
+      }
+    } catch (e) {}
+  }
+
+  if (isSensitiveNative) {
+    const secureStore = getSecureStore();
+    if (secureStore) {
+      try {
+        await secureStore.setItemAsync(key, strValue, {
+          keychainAccessible: secureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+        });
+        await AsyncStorage.removeItem(key).catch(() => {});
+        return;
+      } catch (err) {
+        if (__DEV__) {
+          console.warn('[safeSetItem] SecureStore write failed; keeping sensitive key in memoryStorage only:', err);
+        }
+        await AsyncStorage.removeItem(key).catch(() => {});
+        return;
+      }
+    }
+    if (__DEV__) {
+      console.warn('[safeSetItem] SecureStore unavailable on native; keeping sensitive key in memoryStorage only.');
+    }
+    await AsyncStorage.removeItem(key).catch(() => {});
+    return;
   }
 
   try {
-    await AsyncStorage.setItem(key, value);
-  } catch (e) {}
+    await AsyncStorage.setItem(key, strValue);
+  } catch (e) {
+    if (__DEV__) console.warn('[safeSetItem] AsyncStorage write failed:', e);
+  }
 };
 
 export const safeRemoveItem = async (key: string): Promise<void> => {
@@ -181,12 +241,16 @@ export const safeRemoveItem = async (key: string): Promise<void> => {
   if (secureStore) {
     try {
       await secureStore.deleteItemAsync(key);
-    } catch {}
+    } catch (e) {
+      if (__DEV__) console.warn('[safeRemoveItem] SecureStore delete failed:', e);
+    }
   }
 
   try {
     await AsyncStorage.removeItem(key);
-  } catch (e) {}
+  } catch (e) {
+    if (__DEV__) console.warn('[safeRemoveItem] AsyncStorage remove failed:', e);
+  }
 };
 
 // Hydrate saved custom API URL asynchronously on module initialization (DEV only)

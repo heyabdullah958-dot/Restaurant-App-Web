@@ -232,11 +232,25 @@ class FlashDealSerializer(serializers.ModelSerializer):
         if valid_from and valid_until and valid_until < valid_from:
             raise serializers.ValidationError({"valid_until": "Valid until must be on or after valid from date."})
 
-        target_rest = data.get('restaurant', getattr(self.instance, 'restaurant', None))
         request = self.context.get('request')
-        if not target_rest and request and request.user and not request.user.is_superuser:
-            from config.admin_utils import get_managed_restaurant
-            target_rest = get_managed_restaurant(request.user)
+        if request and getattr(request, 'user', None) and not request.user.is_superuser:
+            from config.admin_utils import get_managed_restaurant, get_managed_branch
+            managed_rest = get_managed_restaurant(request.user)
+            if not managed_rest:
+                managed_branch = get_managed_branch(request.user)
+                if managed_branch:
+                    managed_rest = managed_branch.restaurant
+            if not managed_rest:
+                raise serializers.ValidationError({"restaurant": "You do not manage any restaurant."})
+            supplied_rest = data.get('restaurant')
+            if supplied_rest is not None and supplied_rest.id != managed_rest.id:
+                raise serializers.ValidationError({"restaurant": "You cannot create or modify deals for another restaurant."})
+            if self.instance and self.instance.restaurant_id and self.instance.restaurant_id != managed_rest.id:
+                raise serializers.ValidationError({"restaurant": "You cannot modify deals belonging to another restaurant."})
+            target_rest = managed_rest
+            data['restaurant'] = managed_rest
+        else:
+            target_rest = data.get('restaurant', getattr(self.instance, 'restaurant', None))
 
         branch = data.get('branch', getattr(self.instance, 'branch', None))
         if branch and target_rest and branch.restaurant_id != target_rest.id:

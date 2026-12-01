@@ -26,7 +26,7 @@ import { guestLogin, updateUserProfile, fetchUserProfile } from '../store/userSl
 import { COLORS, SPACING, SHADOWS, FONTS } from '../theme';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import CustomAlertModal from '../components/CustomAlertModal';
-import api from '../services/api';
+import api, { safeSetItem } from '../services/api';
 
 const DATE_OPTIONS = ['Today', 'Tomorrow', 'Day After'];
 const TIME_OPTIONS = [
@@ -652,10 +652,10 @@ export default function CheckoutScreen() {
         const token = createdOrder?.tracking_token;
         if (token) {
           try {
-            await AsyncStorage.setItem('guest_tracking_token', token);
-            await AsyncStorage.setItem(`order_token_${orderId}`, token);
+            await safeSetItem('guest_tracking_token', token);
+            await safeSetItem(`order_token_${orderId}`, token);
             if (createdOrder?.display_order_id) {
-              await AsyncStorage.setItem(`order_token_${createdOrder.display_order_id}`, token);
+              await safeSetItem(`order_token_${createdOrder.display_order_id}`, token);
             }
           } catch (e) {
             if (__DEV__) console.error('Failed to save guest tracking token:', e);
@@ -666,7 +666,6 @@ export default function CheckoutScreen() {
           await AsyncStorage.setItem('@getfood_active_guest_order', JSON.stringify({
             orderId: createdOrder.id,
             displayOrderId: createdOrder.display_order_id || (`#FS-${createdOrder.id}`),
-            trackingToken: token || '',
             orderType: orderData.order_type,
             status: createdOrder.status || 'received',
             createdAt: new Date().toISOString()

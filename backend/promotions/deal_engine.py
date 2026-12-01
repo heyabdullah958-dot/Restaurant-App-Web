@@ -48,7 +48,7 @@ def compute_window_ends_at(deal, current_dt=None):
         return None
 
 
-def resolve_active_deal_for_item(menu_item, order_mode='ALL', branch_id=None, current_dt=None, preloaded_deals=None):
+def resolve_active_deal_for_item(menu_item, order_mode='ALL', branch_id=None, current_dt=None, preloaded_deals=None, order_subtotal=None):
     """
     Finds the highest-priority active flash deal applicable to a specific menu item.
     Applies 3-level deterministic precedence:
@@ -88,6 +88,13 @@ def resolve_active_deal_for_item(menu_item, order_mode='ALL', branch_id=None, cu
             if req_mode in ('PICKUP', 'TAKEAWAY') and deal_mode in ('PICKUP', 'TAKEAWAY'):
                 pass
             elif deal_mode != req_mode:
+                continue
+
+        if order_subtotal is not None and deal.min_subtotal and deal.min_subtotal > 0:
+            try:
+                if Decimal(str(order_subtotal)) < deal.min_subtotal:
+                    continue
+            except Exception:
                 continue
 
         # 2. Item Scope Check
@@ -156,6 +163,7 @@ def resolve_active_deal_for_item(menu_item, order_mode='ALL', branch_id=None, cu
             'badge': badge_text,
             'deal_type': deal.deal_type,
             'discount_value': deal.discount_value,
+            'min_subtotal': float(deal.min_subtotal or 0),
             'original_price': float(orig_price),
             'discount_amount': float(discount_amount),
             'discounted_price': float(discounted_price),

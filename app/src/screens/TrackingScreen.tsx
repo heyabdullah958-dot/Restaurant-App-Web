@@ -19,7 +19,7 @@ import { useSelector, useDispatch } from 'react-redux';
 import { useRoute, useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import api from '../services/api';
+import api, { safeGetItem } from '../services/api';
 import { addInAppNotification } from '../services/inAppNotificationService';
 import { RootState, AppDispatch } from '../store';
 import { fetchOrderDetails, fetchGuestOrderStatus, fetchOrderTrack, clearCurrentOrder, markOrderReviewed } from '../store/orderSlice';
@@ -110,7 +110,7 @@ export default function TrackingScreen() {
     return myOrders.find((o: any) => orderMatchesTarget(o, effectiveOrderId)) || null;
   }, [myOrders, effectiveOrderId]);
 
-  // Robust async credential resolver across AsyncStorage keys & route params
+  // Robust async credential resolver across SecureStore/AsyncStorage keys & route params
   useEffect(() => {
     let isMounted = true;
     async function resolveCredentials() {
@@ -120,17 +120,21 @@ export default function TrackingScreen() {
       let targetToken: string | null = route.params?.trackingToken || route.params?.token || route.params?.tracking_token || null;
 
       try {
-        const keys = [
-          targetId ? `order_token_${targetId}` : '',
-          ...(explicitId ? [] : ['guest_tracking_token', '@getfood_active_guest_order', 'foodsphere_guest_active_order_id']),
-          ...(explicitId ? ['@getfood_active_guest_order'] : []),
-        ].filter(Boolean);
-        const results = await AsyncStorage.multiGet(Array.from(new Set(keys)));
+        const asyncKeys = explicitId
+          ? ['@getfood_active_guest_order']
+          : ['@getfood_active_guest_order', 'foodsphere_guest_active_order_id'];
+
+        const [results, initialOrderToken, secureGuestToken] = await Promise.all([
+          AsyncStorage.multiGet(asyncKeys),
+          targetId && !targetToken ? safeGetItem(`order_token_${targetId}`) : Promise.resolve(null),
+          !explicitId && !targetToken ? safeGetItem('guest_tracking_token') : Promise.resolve(null),
+        ]);
+
         const storageMap: Record<string, string | null> = {};
         results.forEach(([key, val]: [string, string | null]) => { storageMap[key] = val; });
 
-        if (targetId && !targetToken && storageMap[`order_token_${targetId}`]) {
-          targetToken = storageMap[`order_token_${targetId}`];
+        if (targetId && !targetToken && initialOrderToken) {
+          targetToken = initialOrderToken;
         }
 
         if (explicitId) {
@@ -139,18 +143,19 @@ export default function TrackingScreen() {
           if (raw && !targetToken) {
             try {
               const parsed = JSON.parse(raw);
-              if (
-                orderMatchesTarget({ id: parsed?.orderId || parsed?.id, display_order_id: parsed?.displayOrderId }, explicitId) &&
-                (parsed?.trackingToken || parsed?.tracking_token)
-              ) {
-                targetToken = parsed.trackingToken || parsed.tracking_token;
+              if (orderMatchesTarget({ id: parsed?.orderId || parsed?.id, display_order_id: parsed?.displayOrderId }, explicitId)) {
+                const matchedId = parsed?.orderId || parsed?.id;
+                const matchedDisplayId = parsed?.displayOrderId;
+                targetToken =
+                  (matchedId ? await safeGetItem(`order_token_${matchedId}`) : null) ||
+                  (matchedDisplayId ? await safeGetItem(`order_token_${matchedDisplayId}`) : null) ||
+                  parsed?.trackingToken ||
+                  parsed?.tracking_token ||
+                  null;
               }
             } catch (e) {}
           }
         } else {
-          if (!targetId && !targetToken && storageMap['guest_tracking_token']) {
-            targetToken = storageMap['guest_tracking_token'];
-          }
           if (!targetId || !targetToken) {
             const raw = storageMap['@getfood_active_guest_order'];
             if (raw) {
@@ -167,6 +172,12 @@ export default function TrackingScreen() {
           }
           if (!targetId && storageMap['foodsphere_guest_active_order_id']) {
             targetId = storageMap['foodsphere_guest_active_order_id'];
+          }
+          if (targetId && !targetToken) {
+            targetToken = await safeGetItem(`order_token_${targetId}`);
+          }
+          if (!targetToken && secureGuestToken) {
+            targetToken = secureGuestToken;
           }
         }
       } catch (e) {}

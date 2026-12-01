@@ -4,12 +4,39 @@
  * All API calls go through here — never call fetch() directly in components.
  */
 
+const PRODUCTION_API_URL = 'https://getfoodpk-fd9b20442fcf.herokuapp.com';
+
+const isLoopbackApiUrl = (url: string): boolean => {
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.hostname === '127.0.0.1' ||
+      parsed.hostname === 'localhost' ||
+      parsed.hostname === '::1' ||
+      parsed.hostname === '[::1]'
+    );
+  } catch {
+    return /\b(127\.0\.0\.1|localhost)\b/i.test(url);
+  }
+};
+
 const getLocalOrProductionBaseUrl = () => {
-  if (import.meta.env.VITE_API_URL) return import.meta.env.VITE_API_URL;
-  if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+  const envUrl = import.meta.env.VITE_API_URL?.trim();
+  if (import.meta.env.PROD) {
+    // Ignore loopback API URLs in production builds so builds always target production
+    if (envUrl && !isLoopbackApiUrl(envUrl)) {
+      return envUrl.replace(/\/+$/, '');
+    }
+    return PRODUCTION_API_URL;
+  }
+  if (envUrl) return envUrl.replace(/\/+$/, '');
+  if (
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+  ) {
     return `http://${window.location.hostname}:8000`;
   }
-  return 'https://getfoodpk-fd9b20442fcf.herokuapp.com';
+  return PRODUCTION_API_URL;
 };
 
 const BASE_URL = getLocalOrProductionBaseUrl();

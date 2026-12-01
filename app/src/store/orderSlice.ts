@@ -1,6 +1,5 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
-import api from '../services/api';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import api, { safeRemoveItem } from '../services/api';
 import { guestLogin, loginUser, googleLoginUser, registerUser, logoutUser, sessionExpired, deleteAccount } from './userSlice';
 import type { RootState } from './index';
 
@@ -51,8 +50,8 @@ export const placeOrder = createAsyncThunk(
         if (isGuest) {
           try {
             delete api.defaults.headers.common['Authorization'];
-            await AsyncStorage.removeItem('auth_token');
-            await AsyncStorage.removeItem('refresh_token');
+            await safeRemoveItem('auth_token');
+            await safeRemoveItem('refresh_token');
             const guestRes = await dispatch(guestLogin()).unwrap();
             if (guestRes && guestRes.token) {
               const retryResponse = await api.post('/orders/', orderData);

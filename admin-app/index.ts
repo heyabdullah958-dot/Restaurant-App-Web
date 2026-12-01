@@ -6,9 +6,11 @@ import { registerRootComponent } from 'expo';
 if (typeof ErrorUtils !== 'undefined') {
   const defaultHandler = ErrorUtils.getGlobalHandler && ErrorUtils.getGlobalHandler();
   ErrorUtils.setGlobalHandler((error: any, isFatal?: boolean) => {
-    console.error('[GlobalErrorHandler] Intercepted manager error:', error, 'isFatal:', isFatal);
-    if (__DEV__ && defaultHandler) {
-      defaultHandler(error, isFatal);
+    if (__DEV__) {
+      console.error('[GlobalErrorHandler] Intercepted manager error:', error, 'isFatal:', isFatal);
+      if (defaultHandler) {
+        defaultHandler(error, isFatal);
+      }
     }
   });
 }
@@ -16,7 +18,9 @@ if (typeof ErrorUtils !== 'undefined') {
 // Global unhandled promise rejection interception
 if (typeof Promise !== 'undefined' && (Promise as any)._setUnhandledRejectionHandler) {
   (Promise as any)._setUnhandledRejectionHandler((id: any, error: any) => {
-    console.warn('[UnhandledPromiseRejection]', id, error);
+    if (__DEV__) {
+      console.warn('[UnhandledPromiseRejection]', id, error);
+    }
   });
 }
 

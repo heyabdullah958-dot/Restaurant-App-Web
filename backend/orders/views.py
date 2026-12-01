@@ -309,6 +309,25 @@ https://admin.getfoodpk.com
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
+def _resolve_order_by_pk_or_display_id(queryset, pk_value):
+    """Resolve an Order checking numeric primary key first, then display_order_id fallback."""
+    if pk_value is None:
+        return None
+    pk_str = str(pk_value).strip()
+    if not pk_str:
+        return None
+    if pk_str.isascii() and pk_str.isdigit():
+        try:
+            pk_int = int(pk_str)
+            if pk_int <= 2**63 - 1:
+                match = queryset.filter(pk=pk_int).first()
+                if match is not None:
+                    return match
+        except (ValueError, OverflowError):
+            pass
+    return queryset.filter(display_order_id__iexact=pk_str).order_by('-id').first()
+
+
 class OrderTrackView(APIView):
     """
     GET /api/orders/<pk>/track/ or GET /api/v1/orders/<pk>/track/
@@ -328,12 +347,12 @@ class OrderTrackView(APIView):
         
         try:
             if pk:
-                from django.db.models import Q
-                pk_str = str(pk).strip()
-                query = Q(display_order_id__iexact=pk_str)
-                if pk_str.isascii() and pk_str.isdigit():
-                    query |= Q(pk=int(pk_str))
-                order = Order.objects.select_related('restaurant', 'branch', 'rider__branch__restaurant', 'review').prefetch_related('items__menu_item', 'loyalty_transactions').filter(query).order_by('-id').first()
+                order = _resolve_order_by_pk_or_display_id(
+                    Order.objects.select_related(
+                        'restaurant', 'branch', 'rider__branch__restaurant', 'review'
+                    ).prefetch_related('items__menu_item', 'loyalty_transactions'),
+                    pk,
+                )
                 if not order:
                     return Response({'success': False, 'message': 'Order not found'}, status=status.HTTP_404_NOT_FOUND)
             elif token:
@@ -429,14 +448,10 @@ class OrderDetailView(generics.RetrieveUpdateAPIView):
     def get_object(self):
         queryset = self.filter_queryset(self.get_queryset())
         pk = self.kwargs.get('pk')
-        from django.db.models import Q
-        from rest_framework.generics import get_object_or_404
-        pk_str = str(pk).strip()
-        query = Q(display_order_id__iexact=pk_str)
-        if pk_str.isascii() and pk_str.isdigit():
-            query |= Q(pk=int(pk_str))
-        
-        obj = get_object_or_404(queryset, query)
+        obj = _resolve_order_by_pk_or_display_id(queryset, pk)
+        if obj is None:
+            from django.http import Http404
+            raise Http404("No Order matches the given query.")
         self.check_object_permissions(self.request, obj)
         request = self.request
         user = request.user
@@ -454,71 +469,85 @@ class OrderDetailView(generics.RetrieveUpdateAPIView):
         return obj
 
     def update(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.http import Http404
         partial = kwargs.pop('partial', False)
         instance = self.get_object()
         user = request.user
         new_status = request.data.get('status')
 
-        # Safeguard: Order status state machine transition matrix validation
-        if new_status and new_status != instance.status and not getattr(user, 'is_superuser', False):
-            INVALID_TRANSITIONS = {
-                'delivered': ['pending', 'received', 'preparing', 'out_for_delivery'],
-                'cancelled': ['pending', 'received', 'preparing', 'out_for_delivery', 'delivered'],
-            }
-            disallowed = INVALID_TRANSITIONS.get(instance.status, [])
-            if new_status in disallowed:
-                return Response(
-                    {'error': f"Cannot transition order from '{instance.status}' to '{new_status}'."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
+        with transaction.atomic():
+            try:
+                instance = Order.objects.select_for_update().get(pk=instance.pk)
+            except Order.DoesNotExist:
+                raise Http404("No Order matches the given query.")
 
-        # Safeguard 1: Blocking branch managers from cancelling delivered orders & Loyalty Point Reversals
-        if new_status == 'cancelled' and instance.status != 'cancelled':
-            cancellation_reason = request.data.get('cancellation_reason', '').strip()
-            if not cancellation_reason:
-                return Response(
-                    {'error': 'cancellation_reason is required when cancelling an order.'},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            if instance.status == 'delivered' and not getattr(user, 'is_superuser', False):
-                return Response(
-                    {'error': 'Only Super Admin can cancel an order that has already been delivered.'},
-                    status=status.HTTP_403_FORBIDDEN
-                )
-            instance.cancellation_reason = cancellation_reason
-            instance.cancelled_by = user
+            # Safeguard: Order status state machine transition matrix validation
+            if new_status and new_status != instance.status and not getattr(user, 'is_superuser', False):
+                INVALID_TRANSITIONS = {
+                    'delivered': ['pending', 'received', 'preparing', 'out_for_delivery'],
+                    'cancelled': ['pending', 'received', 'preparing', 'out_for_delivery', 'delivered'],
+                }
+                disallowed = INVALID_TRANSITIONS.get(instance.status, [])
+                if new_status in disallowed:
+                    return Response(
+                        {'error': f"Cannot transition order from '{instance.status}' to '{new_status}'."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
 
-            # Loyalty reversal engine
-            if instance.user and not instance.user.is_guest:
-                from users.models import LoyaltyTransaction, User
-                from django.db.models import F
-                existing_txs = list(LoyaltyTransaction.objects.filter(order=instance))
-                for tx in existing_txs:
-                    if tx.transaction_type == 'redeemed':
-                        pts_refund = abs(tx.points)
-                        User.objects.filter(pk=instance.user.pk).update(loyalty_points=F('loyalty_points') + pts_refund)
-                        LoyaltyTransaction.objects.create(
-                            user=instance.user,
-                            order=instance,
-                            points=pts_refund,
-                            transaction_type='earned',
-                            description=f"Refunded {pts_refund} pts for cancelled Order #{instance.id}"
-                        )
-                    elif tx.transaction_type == 'earned':
-                        pts_revert = abs(tx.points)
-                        from django.db.models.functions import Greatest
-                        User.objects.filter(pk=instance.user.pk).update(loyalty_points=Greatest(F('loyalty_points') - pts_revert, 0))
-                        LoyaltyTransaction.objects.create(
-                            user=instance.user,
-                            order=instance,
-                            points=-pts_revert,
-                            transaction_type='redeemed',
-                            description=f"Reverted {pts_revert} earned pts for cancelled Order #{instance.id}"
-                        )
+            is_cancelling = bool(new_status == 'cancelled' and instance.status != 'cancelled')
+            cancellation_reason = ''
+            if is_cancelling:
+                cancellation_reason = str(request.data.get('cancellation_reason') or '').strip()
+                if not cancellation_reason:
+                    return Response(
+                        {'error': 'cancellation_reason is required when cancelling an order.'},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+                if instance.status == 'delivered' and not getattr(user, 'is_superuser', False):
+                    return Response(
+                        {'error': 'Only Super Admin can cancel an order that has already been delivered.'},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
 
-        serializer = self.get_serializer(instance, data=request.data, partial=partial)
-        serializer.is_valid(raise_exception=True)
-        self.perform_update(serializer)
+            # Validate serializer BEFORE any loyalty mutations so failed transitions never mutate points
+            serializer = self.get_serializer(instance, data=request.data, partial=partial)
+            serializer.is_valid(raise_exception=True)
+
+            # Safeguard 1: Apply cancellation metadata & Loyalty Point Reversals atomically after validation
+            if is_cancelling:
+                instance.cancellation_reason = cancellation_reason
+                instance.cancelled_by = user
+
+                if instance.user and not instance.user.is_guest:
+                    from users.models import LoyaltyTransaction, User
+                    from django.db.models import F
+                    from django.db.models.functions import Greatest
+                    User.objects.select_for_update().filter(pk=instance.user.pk).first()
+                    existing_txs = list(LoyaltyTransaction.objects.filter(order=instance))
+                    for tx in existing_txs:
+                        if tx.transaction_type == 'redeemed':
+                            pts_refund = abs(tx.points)
+                            User.objects.filter(pk=instance.user.pk).update(loyalty_points=F('loyalty_points') + pts_refund)
+                            LoyaltyTransaction.objects.create(
+                                user=instance.user,
+                                order=instance,
+                                points=pts_refund,
+                                transaction_type='earned',
+                                description=f"Refunded {pts_refund} pts for cancelled Order #{instance.id}"
+                            )
+                        elif tx.transaction_type == 'earned':
+                            pts_revert = abs(tx.points)
+                            User.objects.filter(pk=instance.user.pk).update(loyalty_points=Greatest(F('loyalty_points') - pts_revert, 0))
+                            LoyaltyTransaction.objects.create(
+                                user=instance.user,
+                                order=instance,
+                                points=-pts_revert,
+                                transaction_type='redeemed',
+                                description=f"Reverted {pts_revert} earned pts for cancelled Order #{instance.id}"
+                            )
+
+            self.perform_update(serializer)
 
         # Broadcast live status update to order-specific topic
         try:
@@ -617,13 +646,10 @@ class OrderAssignRiderView(APIView):
     permission_classes = [permissions.IsAdminUser]
 
     def post(self, request, pk):
-        from django.db.models import Q
-        pk_str = str(pk).strip()
-        query = Q(display_order_id__iexact=pk_str)
-        if pk_str.isascii() and pk_str.isdigit():
-            query |= Q(pk=int(pk_str))
-        
-        order = Order.objects.select_related('restaurant', 'branch', 'rider').filter(query).order_by('-id').first()
+        order = _resolve_order_by_pk_or_display_id(
+            Order.objects.select_related('restaurant', 'branch', 'rider'),
+            pk,
+        )
         if not order:
             return Response({'error': 'Order not found'}, status=status.HTTP_404_NOT_FOUND)
 
