@@ -914,7 +914,7 @@
               </div>
               <div class="cd-summary-row">
                 <span>Current Status:</span>
-                <span style="color:#EA580C; font-weight:900;">${statusLabel}</span>
+                <span style="color:#EA580C; font-weight:900;">${escapeHtml(statusLabel)}</span>
               </div>
             </div>
 

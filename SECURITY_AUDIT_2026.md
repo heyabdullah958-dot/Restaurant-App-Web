@@ -2,7 +2,7 @@
 
 > **Audit Date:** 2026-11-30  
 > **Scope:** Full-Stack Monorepo (`backend/`, `admin/`, `websites/`, `app/`, `admin-app/`, CI/Docs/Git Config)  
-> **Deployment Status:** **STAGED LOCALLY ONLY** — Awaiting Founder review before pushing to Heroku (`getfoodpk`), Cloudflare Pages, or EAS/Google Play builds.  
+> **Deployment Status:** **DEPLOYED (STEP 1 LIVE)** — Committed to `origin/main` and deployed to Heroku (`getfoodpk` `v128`) and Cloudflare Pages (`foodsphere-admin` + 4 active storefronts); EAS/Google Play `.aab` builds remain paused awaiting Step 2A compliance audit.  
 > **Secret Hygiene:** All credentials, hashes, API keys, and tokens are omitted or replaced with `<REDACTED>`.
 
 ---
@@ -120,7 +120,7 @@
 
 ## 7. Phase 38 Remediation Addendum (Post-`v127` Bypass Audit — All 18 Findings Closed Locally)
 
-> **Status:** All 18 findings verified in the post-`v127` authorized bypass audit are remediated and verified locally. Deployments (`Heroku`, `Cloudflare Pages`) and mobile `.aab` builds remain paused awaiting Founder sign-off on the local Git diff.
+> **Status:** All 18 findings verified in the post-`v127` authorized bypass audit are remediated, committed, and deployed live to Heroku (`getfoodpk` `v128`) and Cloudflare Pages (`foodsphere-admin` + 4 active storefronts). Mobile `.aab` builds remain paused awaiting Step 2A compliance audit & sign-off.
 
 ### Live Rotations Already Completed (`v126`–`v127`)
 - Committed Phase 2 hardening (`17b5544`) to `origin/main` and deployed `backend/` to Heroku `getfoodpk`.
