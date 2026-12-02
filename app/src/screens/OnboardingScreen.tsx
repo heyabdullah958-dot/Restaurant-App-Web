@@ -47,8 +47,8 @@ const slides: Slide[] = [
   {
     id: '3',
     title: 'Fast Checkout & Tracking',
-    subtitle: 'Stripe, PayFast or COD',
-    description: 'Pay quickly using secure global card payments via Stripe, local options via PayFast, or pay cash on delivery. Track your order in real-time.',
+    subtitle: 'Cash on Delivery & Live Tracking',
+    description: 'Order easily with Cash on Delivery, Pickup, or Dine-In across all active brands and track every kitchen and rider update in real time.',
     icon: 'speedometer-outline',
     color: COLORS.accent,
     iconBg: 'rgba(233, 30, 99, 0.1)',

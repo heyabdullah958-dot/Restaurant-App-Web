@@ -10,6 +10,7 @@ import {
   Platform,
   ScrollView,
   StatusBar,
+  Linking,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -387,6 +388,18 @@ export const LoginScreen = () => {
             </TouchableOpacity>
           </View>
         )}
+
+        <TouchableOpacity
+          style={styles.privacyLinkBtn}
+          onPress={() => {
+            Linking.openURL('https://admin.getfoodpk.com/privacy-policy').catch(() => {});
+          }}
+          activeOpacity={0.7}
+          accessibilityRole="link"
+          accessibilityLabel="Open GetFood Privacy Policy"
+        >
+          <Text style={styles.privacyLinkText}>Privacy Policy</Text>
+        </TouchableOpacity>
       </ScrollView>
 
       {/* Interactive Server Configuration Modal - DEV ONLY */}
@@ -599,5 +612,15 @@ const styles = StyleSheet.create({
     color: COLORS.neutral400,
     fontSize: 11,
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+  },
+  privacyLinkBtn: {
+    marginTop: SPACING.lg,
+    alignItems: 'center',
+    paddingVertical: SPACING.xs,
+  },
+  privacyLinkText: {
+    color: COLORS.superAdmin.muted,
+    fontSize: 12,
+    textDecorationLine: 'underline',
   },
 });
