@@ -1236,3 +1236,36 @@ class SecurityAudit2026Tests(APITestCase):
         self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {pre_access}')
         for ep in ('/api/orders/', '/api/users/profile/', '/api/admin/restaurants/'):
             self.assertEqual(self.client.get(ep).status_code, 401, ep)
+
+    # 22. Play Store Deletion Compliance: deleting customer account scrubs Order delivery PII & preserves totals
+    def test_22_account_deletion_scrubs_order_delivery_pii_and_preserves_financial_totals(self):
+        order = Order.objects.create(
+            user=self.cust1,
+            restaurant=self.brand_a,
+            branch=self.branch_a1,
+            guest_name='Alice PII',
+            guest_phone='03001112233',
+            delivery_address='House 42, Secret Street, DHA Lahore',
+            delivery_lat=Decimal('31.469700'),
+            delivery_lng=Decimal('74.376200'),
+            special_instructions='Ring bell twice, call 03001112233',
+            subtotal=Decimal('1000.00'),
+            delivery_fee=Decimal('150.00'),
+            discount=Decimal('0.00'),
+            total=Decimal('1150.00'),
+            status='delivered',
+        )
+        self.client.force_authenticate(user=self.cust1)
+        res = self.client.delete('/api/users/profile/')
+        self.assertEqual(res.status_code, 200)
+
+        order.refresh_from_db()
+        self.assertIsNone(order.user)
+        self.assertEqual(order.guest_name, 'Deleted User')
+        self.assertEqual(order.guest_phone, '')
+        self.assertEqual(order.delivery_address, '[Deleted]')
+        self.assertIsNone(order.delivery_lat)
+        self.assertIsNone(order.delivery_lng)
+        self.assertEqual(order.special_instructions, '')
+        self.assertEqual(order.subtotal, Decimal('1000.00'))
+        self.assertEqual(order.total, Decimal('1150.00'))

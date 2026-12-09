@@ -354,7 +354,7 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
             {/* App Branding Footer */}
             <View style={styles.appFooter}>
               <Text style={styles.appFooterText}>
-                GetFood v{Constants.expoConfig?.version || '1.0.7'} • Unified Dining Platform
+                GetFood v{Constants.expoConfig?.version || '1.0.9'} • Unified Dining Platform
               </Text>
               <Text style={styles.appFooterSubtext}>One App · Four Unique Dining Experiences</Text>
             </View>

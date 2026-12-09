@@ -345,26 +345,26 @@
           Welcome to <strong>GetFood</strong>. GetFood acts as a unified digital ecosystem providing food discovery, order aggregation, and delivery logistics for our four active launch restaurant brands: <em>Blue, Fomo, Jushh PK, and Tandoori Stop</em>.
         </p>
         <p>
-          This Privacy Policy outlines how GetFood ("we", "us", or "our") collects, processes, protects, and discloses personal data when you interact with our mobile application (iOS & Android) and our affiliated brand websites. We are committed to upholding individual privacy rights and maintaining robust transparency regarding data handling.
+          This Privacy Policy outlines how GetFood ("we", "us", or "our") collects, processes, protects, and discloses personal data across both <strong>GetFood</strong> (<code>com.getfood.customer</code>) and <strong>GetFood Partner</strong> (<code>com.getfood.manager</code>) mobile applications (Android &amp; iOS) as well as our affiliated brand websites. We are committed to upholding individual privacy rights and maintaining transparent data handling practices.
         </p>
       </section>
 
       <section id="data-collection">
         <h2>2. Information We Collect</h2>
-        <p>We collect information necessary to deliver seamless food aggregation, precise order fulfillment, and loyalty reward services. This includes:</p>
+        <p>We collect information strictly necessary to deliver food ordering, branch management, and loyalty reward services. This includes:</p>
 
-        <h3>2.1 Personal Information Provided directly by You</h3>
+        <h3>2.1 Personal Information Provided Directly by You</h3>
         <ul>
-          <li><strong>Account Identity:</strong> Username, email address, phone number, and password credentials created upon user registration.</li>
-          <li><strong>Delivery Address Data:</strong> Street address, apartment/suite number, district, city, sector, and saved location tags (e.g. Home, Work).</li>
-          <li><strong>Communication Details:</strong> Records of customer support inquiries, feedback ratings, and delivery notes.</li>
-          <li><strong>Guest User Data:</strong> Guest tracking tokens (UUIDs), guest phone numbers, and delivery locations required for guest checkout.</li>
+          <li><strong>Customer Account Identity (<code>com.getfood.customer</code>):</strong> Username, email address, phone number, and authentication credentials (or Google Sign-In profile identifiers) created during account registration and sign-in.</li>
+          <li><strong>Order &amp; Delivery Address Data:</strong> Street address, city/area instructions, foreground GPS pin coordinates (only when you tap Auto-Detect), recipient phone number, feedback ratings/reviews, and delivery notes submitted with an order. Placing an order requires a signed-in registered account.</li>
+          <li><strong>Guest Browsing Mode:</strong> You can browse menus, deals, and dine-in reels as a guest using a temporary browse-only session identifier without submitting checkout details.</li>
+          <li><strong>GetFood Partner Staff &amp; Merchant Data (<code>com.getfood.manager</code>):</strong> Staff login usernames, operational contact emails, branch rider names and phone numbers entered by branch managers, and dish photos/reels uploaded voluntarily via the system Android Photo Picker.</li>
         </ul>
 
-        <h3>2.2 Information Collected Automatically</h3>
+        <h3>2.2 Technical &amp; Usage Information Collected Automatically</h3>
         <ul>
-          <li><strong>Device Identifier & Technical Logs:</strong> IP address, operating system version, unique device tokens, mobile network operator, and push notification tokens (Firebase Cloud Messaging).</li>
-          <li><strong>App & Browsing Usage:</strong> Screen views, active sessions, restaurant brand interactions, search queries, cart additions, and checkout drop-off rates.</li>
+          <li><strong>Network &amp; Security Audit Logs:</strong> IP address, HTTP method/path headers, and authentication audit events processed strictly for rate-limiting, tenant isolation, and fraud prevention.</li>
+          <li><strong>Transactional Activity &amp; Local Preferences:</strong> Orders, loyalty ledger updates, and reviews processed through our backend API. In-app search history and saved local address drafts remain stored locally on your device.</li>
         </ul>
       </section>
 
@@ -397,7 +397,7 @@
         <p>We process personal data for the following legitimate business purposes:</p>
         <ul>
           <li><strong>Order Processing & Dispatch:</strong> Transmitting order details, selected menu items, dietary instructions, and delivery addresses to the relevant restaurant branch kitchen and delivery rider.</li>
-          <li><strong>Order Status Notifications:</strong> Dispatching real-time transactional updates via Firebase Push Notifications, SMS, or Email (e.g. Order Received, Preparing, Out for Delivery).</li>
+          <li><strong>Order Status Updates:</strong> Serving real-time order progress updates inside the app's live order tracking and notification screens (via secure polling).</li>
           <li><strong>Loyalty Rewards Management:</strong> Accurately calculating earn rates, tracking accrued loyalty balances, verifying coupon code applicability, and processing point redemptions.</li>
           <li><strong>Customer Care & Support:</strong> Resolving order disputes, delivery delays, refund queries, or technical glitches.</li>
           <li><strong>Platform Protection & Fraud Prevention:</strong> Detecting fraudulent orders, unauthorized price tampering, and automated scraping attempts.</li>
@@ -412,7 +412,7 @@
         <ul>
           <li><strong>Restaurant Branch Managers:</strong> Branch administrators only receive order metadata, item choices, customer phone numbers, and delivery addresses required to fulfill orders assigned to their specific restaurant branch.</li>
           <li><strong>Delivery Personnel:</strong> Riders receive customer name, phone contact, and address/coordinates strictly while an order status is active ("Out for Delivery").</li>
-          <li><strong>Infrastructure Partners:</strong> We engage trusted third-party providers including Google Firebase (FCM push alerts), Cloudflare (CDN security & hosting), and Heroku/Render (cloud server hosting). These entities operate under strict data protection obligations.</li>
+          <li><strong>Infrastructure Partners:</strong> We engage trusted third-party service providers including Google (optional Google Sign-In and geocoding/maps), Cloudinary (dish image and reel media storage CDN), Cloudflare (CDN security &amp; static hosting), and Heroku (cloud API &amp; PostgreSQL hosting). These entities operate under strict data protection obligations.</li>
           <li><strong>Legal Obligations:</strong> We may disclose data if required by applicable statutory laws, court orders, or law enforcement requests.</li>
         </ul>
       </section>
@@ -464,11 +464,11 @@
         <ul>
           <li><strong>Access & Export:</strong> You may inspect your profile details and past order history directly in the GetFood mobile app.</li>
           <li><strong>Rectification:</strong> You may edit your username, email, phone number, and default delivery addresses via the app Profile screen.</li>
-          <li><strong>Instant In-App Account Deletion:</strong> While signed in, open the <strong>Profile</strong> tab, tap <strong>Delete Account</strong>, and confirm <strong>Delete Permanently</strong> to delete your profile, saved credentials, and loyalty balance immediately.</li>
-          <li><strong>Web &amp; Email Account Deletion (No App Required):</strong> Visit our dedicated <a href="/delete-account" style="color: var(--primary); font-weight: 600;">Delete Account Instructions Page</a> or email <a href="mailto:support@getfoodpk.com?subject=Account%20Deletion%20Request" style="color: var(--primary); font-weight: 600;">support@getfoodpk.com</a> with your registered email, username, or phone number. Email requests are fulfilled within 7 business days.</li>
+          <li><strong>Instant Customer Account Deletion (<code>com.getfood.customer</code>):</strong> While signed in, open the <strong>Profile</strong> tab, tap <strong>Delete Account</strong>, and confirm <strong>Delete Permanently</strong> to remove your profile, saved credentials, loyalty balance, and personal delivery details (name, phone, street address, GPS coordinates, and notes) across past orders immediately.</li>
+          <li><strong>Web, Email &amp; Partner Staff Offboarding (No App Required):</strong> Visit our dedicated <a href="/delete-account" style="color: var(--primary); font-weight: 600;">Delete Account Instructions Page</a> or email <a href="mailto:support@getfoodpk.com?subject=Account%20Deletion%20Request" style="color: var(--primary); font-weight: 600;">support@getfoodpk.com</a> with your registered email, username, or phone number (or branch name for <strong>GetFood Partner</strong> <code>com.getfood.manager</code> staff accounts). Verified email requests are completed within 7 business days.</li>
         </ul>
         <p>
-          For accounting and statutory tax compliance, anonymized order transaction totals (disconnected from your deleted user profile) may be retained for up to 3 years.
+          For accounting and statutory tax compliance, anonymized order transaction totals (disassociated from your profile and personal delivery details) may be retained for up to 3 years.
         </p>
       </section>
 

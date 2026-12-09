@@ -211,8 +211,8 @@ function PrivacyPolicyContent({ onEmailPress }: { onEmailPress: (email: string) 
         <View style={styles.bulletList}>
           <BulletItem bold="Account Information:" text=" Name, phone number, email address, and encrypted authentication tokens provided during registration or checkout." />
           <BulletItem bold="Delivery Coordinates:" text=" Street address, landmark instructions, and GPS coordinates for routing and Haversine distance verification." />
-          <BulletItem bold="Order Transactions:" text=" Menu items, price modifiers, branch selections, order statuses, and loyalty point redemptions." />
-          <BulletItem bold="Device & Telemetry:" text=" Device model, operating system, push notification tokens (FCM), and diagnostic crash logs." />
+          <BulletItem bold="Order Transactions:" text=" Menu items, price modifiers, branch selections, order statuses, reviews, and loyalty point redemptions." />
+          <BulletItem bold="Security & Audit Logs:" text=" IP address and API security logs used for rate-limiting and fraud protection. In-app search history stays local on your device." />
         </View>
       </View>
 
@@ -250,7 +250,7 @@ function PrivacyPolicyContent({ onEmailPress }: { onEmailPress: (email: string) 
           <BulletItem bold="Order Routing:" text=" Transmitting order items and cooking instructions to designated branch kitchen displays." />
           <BulletItem bold="Rider Dispatch:" text=" Relaying customer delivery address and contact phone number to assigned delivery riders." />
           <BulletItem bold="Loyalty Rewards:" text=" Calculating earn/redemption points and maintaining customer ledger records." />
-          <BulletItem bold="Operational Notifications:" text=" Sending transactional SMS, WhatsApp dispatch receipts, and order progress notifications." />
+          <BulletItem bold="Order Progress Updates:" text=" Serving real-time kitchen and delivery progress updates directly inside the app." />
         </View>
       </View>
 
@@ -266,7 +266,7 @@ function PrivacyPolicyContent({ onEmailPress }: { onEmailPress: (email: string) 
           We enforce strict data isolation between restaurant brands. Restaurant managers and kitchen personnel can only inspect order data relevant to their assigned branch.
         </Text>
         <Text style={styles.paragraph}>
-          We do not sell, rent, or monetize personal customer records to external advertising brokers. Data is shared solely with certified cloud hosting infrastructure (Heroku, Cloudflare, AWS) under strict confidentiality agreements.
+          We do not sell, rent, or monetize personal customer records to external advertising brokers. Data is shared solely with certified cloud infrastructure providers (Heroku, Cloudflare, Cloudinary) under strict confidentiality agreements.
         </Text>
       </View>
 
@@ -300,7 +300,7 @@ function PrivacyPolicyContent({ onEmailPress }: { onEmailPress: (email: string) 
             <Text style={styles.calloutTitle}>Account Deletion Protocol</Text>
           </View>
           <Text style={styles.calloutText}>
-            Delete your account immediately in-app via Profile → Delete Account, visit <Text style={styles.linkText} onPress={() => Linking.openURL('https://admin.getfoodpk.com/delete-account').catch(() => {})}>admin.getfoodpk.com/delete-account</Text>, or email <Text style={styles.linkText} onPress={() => onEmailPress('support@getfoodpk.com')}>support@getfoodpk.com</Text> (completed within 7 business days).
+            Delete your account immediately in-app via Profile → Delete Account (scrubbing profile credentials and past order delivery PII), visit <Text style={styles.linkText} onPress={() => Linking.openURL('https://admin.getfoodpk.com/delete-account').catch(() => {})}>admin.getfoodpk.com/delete-account</Text>, or email <Text style={styles.linkText} onPress={() => onEmailPress('support@getfoodpk.com')}>support@getfoodpk.com</Text> (completed within 7 business days).
           </Text>
         </View>
       </View>
@@ -370,7 +370,7 @@ function TermsOfServiceContent({ onEmailPress }: { onEmailPress: (email: string)
           <Text style={styles.clauseTitle}>Order Placement & Guest Protocol</Text>
         </View>
         <Text style={styles.paragraph}>
-          Users may browse menus and manage carts in Guest mode. However, order placement requires authentication (or guest-form registration) to bind delivery addresses and assign riders.
+          Users may browse menus, deals, and dine-in reels in Guest mode. However, placing an order requires signing in or registering a customer account with a valid phone number to bind delivery details and assign riders.
         </Text>
         <Text style={styles.paragraph}>
           All submitted orders undergo atomic server-side validation to verify real-time item availability, modifier prices, and delivery radius constraints.
@@ -411,7 +411,7 @@ function TermsOfServiceContent({ onEmailPress }: { onEmailPress: (email: string)
           By placing a Cash on Delivery (COD) order, you obligate yourself to tender the exact invoice amount upon rider arrival.
         </Text>
         <Text style={styles.paragraph}>
-          Fraudulent orders, repeated refusals of confirmed deliveries, or spoofed contact information will trigger immediate device ID suspension and legal blacklisting.
+          Fraudulent orders, repeated refusals of confirmed deliveries, or spoofed contact information will trigger immediate account suspension and platform blacklisting.
         </Text>
       </View>
 

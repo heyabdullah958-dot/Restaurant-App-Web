@@ -174,6 +174,17 @@ class UserProfileView(APIView):
             }, status=status.HTTP_400_BAD_REQUEST)
 
         with transaction.atomic():
+            from orders.models import Order
+            Order.objects.filter(user=user).update(
+                user=None,
+                guest_name='Deleted User',
+                guest_phone='',
+                delivery_address='[Deleted]',
+                delivery_lat=None,
+                delivery_lng=None,
+                special_instructions='',
+            )
+
             try:
                 from rest_framework_simplejwt.token_blacklist.models import OutstandingToken, BlacklistedToken
                 for outstanding in OutstandingToken.objects.filter(user=user):

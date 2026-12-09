@@ -278,33 +278,6 @@ export const confirmCODPayment = createAsyncThunk(
   }
 );
 
-export const createPayFastPayment = createAsyncThunk(
-  'order/createPayFastPayment',
-  async (orderId: number, { rejectWithValue }) => {
-    try {
-      const response = await api.post('/payments/payfast/create/', { order_id: orderId });
-      return response.data || response;
-    } catch (error: any) {
-      const errorData = error.response?.data;
-      let errMsg = 'Failed to create PayFast payment';
-      if (errorData) {
-        if (typeof errorData === 'string') {
-          errMsg = errorData;
-        } else if (errorData.message) {
-          errMsg = errorData.message;
-        } else if (errorData.detail) {
-          errMsg = errorData.detail;
-        } else if (typeof errorData === 'object') {
-          errMsg = Object.entries(errorData)
-            .map(([key, val]) => `${key}: ${Array.isArray(val) ? val.join(', ') : val}`)
-            .join('\n');
-        }
-      }
-      return rejectWithValue(errMsg);
-    }
-  }
-);
-
 const STATUS_RANK_MAP: Record<string, number> = {
   'pending': 0,
   'received': 1,

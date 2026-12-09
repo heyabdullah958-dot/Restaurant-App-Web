@@ -323,8 +323,9 @@
         <ul>
           <li><strong>Account Profile &amp; Credentials:</strong> Your username, password hash, display name, email address, and phone number.</li>
           <li><strong>External Sign-In Link:</strong> Your linked Google Sign-In identifier (<code>google_sub</code>).</li>
-          <li><strong>Saved Delivery Details:</strong> Stored street addresses and saved location labels.</li>
-          <li><strong>Loyalty Rewards &amp; Tokens:</strong> Your accumulated GetFood loyalty points balance, active JWT sessions, and Firebase Cloud Messaging (FCM) device notification tokens.</li>
+          <li><strong>Saved Delivery Drafts:</strong> Saved street address entries stored on your device.</li>
+          <li><strong>Past Order Delivery Contact Details:</strong> Your name, contact phone number, street delivery address, GPS coordinates, and special instructions are scrubbed/anonymized across prior orders linked to your account.</li>
+          <li><strong>Loyalty Rewards &amp; Tokens:</strong> Your accumulated GetFood loyalty points balance and active authentication JWT sessions.</li>
         </ul>
       </section>
 
@@ -334,7 +335,7 @@
           Certain minimal transactional records are kept strictly in anonymized form where required by law or commercial accounting obligations:
         </p>
         <ul>
-          <li><strong>Anonymized Order Receipts:</strong> Past completed order invoices and financial totals are disassociated from your deleted user profile (your account foreign key is cleared/anonymized) and retained for up to <strong>3 years</strong> solely for tax, audit, and statutory accounting compliance in Pakistan.</li>
+          <li><strong>Anonymized Order Receipts:</strong> Past completed order invoices and financial totals (with user profile links and delivery contact/address PII scrubbed) are retained for up to <strong>3 years</strong> solely for tax, audit, and statutory accounting compliance in Pakistan.</li>
         </ul>
       </section>
 
