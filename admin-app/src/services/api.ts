@@ -672,6 +672,7 @@ export interface FetchOrdersParams {
   search?: string;
   restaurant_id?: number | string;
   branch_id?: number | string;
+  include_inactive?: boolean;
 }
 
 export const fetchOrders = async (
@@ -689,6 +690,9 @@ export const fetchOrders = async (
   }
   if (params?.branch_id && params.branch_id !== 'ALL') {
     cleanParams.branch_id = params.branch_id;
+  }
+  if (params?.include_inactive) {
+    cleanParams.include_inactive = 'true';
   }
 
   const response = await api.get('/orders/', { params: cleanParams });
@@ -896,8 +900,15 @@ export const fetchRiders = async (params?: {
   status?: string;
   is_active?: boolean;
   allow_global?: boolean;
+  include_inactive?: boolean;
 }): Promise<BranchRider[]> => {
-  const response = await api.get('/admin/riders/', { params });
+  const queryParams: Record<string, any> = { ...(params || {}) };
+  if (params?.include_inactive) {
+    queryParams.include_inactive = 'true';
+  } else {
+    delete queryParams.include_inactive;
+  }
+  const response = await api.get('/admin/riders/', { params: queryParams });
   return Array.isArray(response.data) ? response.data : (response.data?.results || []);
 };
 
@@ -1198,11 +1209,40 @@ export interface FlashDeal {
   window_ends_at?: string | null;
 }
 
-export const fetchCustomers = async (search?: string): Promise<CustomerProfile[]> => {
+export type CustomerTypeFilter = 'active' | 'guests_zero' | 'registered' | 'all';
+
+export interface CustomerDirectoryCounts {
+  active: number;
+  guests_zero: number;
+  registered: number;
+  all: number;
+}
+
+export const fetchCustomers = async (
+  search?: string,
+  customerType?: CustomerTypeFilter
+): Promise<CustomerProfile[]> => {
   const params: any = {};
   if (search) params.search = search;
+  if (customerType) params.customer_type = customerType;
   const response = await api.get('/admin/customers/', { params });
   return Array.isArray(response.data) ? response.data : (response.data?.results || []);
+};
+
+export const fetchCustomersDirectory = async (
+  search?: string,
+  customerType: CustomerTypeFilter = 'active'
+): Promise<{ results: CustomerProfile[]; counts?: CustomerDirectoryCounts }> => {
+  const params: any = { customer_type: customerType };
+  if (search) params.search = search;
+  const response = await api.get('/admin/customers/', { params });
+  if (Array.isArray(response.data)) {
+    return { results: response.data };
+  }
+  return {
+    results: response.data?.results || [],
+    counts: response.data?.counts,
+  };
 };
 
 export const fetchCustomerDetail = async (customerId: number): Promise<CustomerDetail> => {
@@ -1288,7 +1328,7 @@ const formatCouponPayload = (data: Partial<PromoCoupon>, isPartial = false) => {
   }
   if (data.valid_from !== undefined) {
     if (data.valid_from && String(data.valid_from).trim()) {
-      payload.valid_from = parseIsoDateField(String(data.valid_from), '00:00:00Z');
+      payload.valid_from = parseIsoDateField(String(data.valid_from), '00:00:00+05:00');
     } else if (!isPartial) {
       payload.valid_from = new Date(Date.now() - 60000).toISOString();
     } else {
@@ -1300,7 +1340,7 @@ const formatCouponPayload = (data: Partial<PromoCoupon>, isPartial = false) => {
   if (data.valid_to !== undefined || data.valid_until !== undefined) {
     const rawTo = data.valid_to !== undefined ? data.valid_to : data.valid_until;
     if (rawTo && String(rawTo).trim()) {
-      payload.valid_to = parseIsoDateField(String(rawTo), '23:59:59Z');
+      payload.valid_to = parseIsoDateField(String(rawTo), '23:59:59+05:00');
     } else if (!isPartial) {
       payload.valid_to = new Date(Date.now() + 30 * 86400000).toISOString();
     } else {

@@ -25,6 +25,19 @@ const MONTH_NAMES = [
   'July', 'August', 'September', 'October', 'November', 'December'
 ];
 
+const parsePickerDate = (raw?: string | null): Date => {
+  if (raw) {
+    const trimmed = String(raw).trim();
+    const bareMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (bareMatch) {
+      return new Date(Number(bareMatch[1]), Number(bareMatch[2]) - 1, Number(bareMatch[3]), 12, 0, 0);
+    }
+    const parsed = new Date(trimmed);
+    if (!isNaN(parsed.getTime())) return parsed;
+  }
+  return new Date();
+};
+
 export const DateTimePickerModal: React.FC<DateTimePickerModalProps> = ({
   visible,
   onClose,
@@ -42,13 +55,7 @@ export const DateTimePickerModal: React.FC<DateTimePickerModalProps> = ({
   const themeBorder = isSuper ? COLORS.superAdmin.border : COLORS.branchManager.border;
 
   // Selected state
-  const [selectedDate, setSelectedDate] = useState<Date>(() => {
-    if (initialDate) {
-      const parsed = new Date(initialDate);
-      if (!isNaN(parsed.getTime())) return parsed;
-    }
-    return new Date();
-  });
+  const [selectedDate, setSelectedDate] = useState<Date>(() => parsePickerDate(initialDate));
 
   const [viewYear, setViewYear] = useState<number>(selectedDate.getFullYear());
   const [viewMonth, setViewMonth] = useState<number>(selectedDate.getMonth());
@@ -57,8 +64,7 @@ export const DateTimePickerModal: React.FC<DateTimePickerModalProps> = ({
 
   useEffect(() => {
     if (visible) {
-      const base = initialDate ? new Date(initialDate) : new Date();
-      const valid = !isNaN(base.getTime()) ? base : new Date();
+      const valid = parsePickerDate(initialDate);
       setSelectedDate(valid);
       setViewYear(valid.getFullYear());
       setViewMonth(valid.getMonth());

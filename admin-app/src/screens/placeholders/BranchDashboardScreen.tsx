@@ -22,7 +22,7 @@ import {
   AdminOrder,
   RestaurantAnalyticsData,
 } from '../../services/api';
-import { Card, StatusBadge, SlaBadge, ErrorState, EmptyState } from '../../components/ui';
+import { Card, StatusBadge, SlaBadge, ErrorState, EmptyState, LoadingState } from '../../components/ui';
 
 type Timeframe = 'today' | 'week' | 'month' | 'all';
 
@@ -45,6 +45,7 @@ export const BranchDashboardScreen = ({ navigation }: any) => {
 
   const [reviews, setReviews] = useState<any[]>([]);
   const [loadingReviews, setLoadingReviews] = useState(false);
+  const [metadataSettled, setMetadataSettled] = useState(false);
 
   const hasMountedRef = useRef(false);
   const restaurantDataRef = useRef<any | null>(null);
@@ -57,7 +58,7 @@ export const BranchDashboardScreen = ({ navigation }: any) => {
 
       if (!restaurantDataRef.current || isRefresh) {
         promises.push(
-          fetchRestaurants()
+          fetchRestaurants(true)
             .then((res) => {
               const found = (res.results || []).find((r) => Number(r.id) === Number(restaurantId));
               if (found) {
@@ -96,6 +97,7 @@ export const BranchDashboardScreen = ({ navigation }: any) => {
       }
 
       await Promise.allSettled(promises);
+      setMetadataSettled(true);
     },
     [dispatch, restaurantId, branchId]
   );
@@ -198,6 +200,15 @@ export const BranchDashboardScreen = ({ navigation }: any) => {
 
   const recentOrders = orders.slice(0, 5);
 
+  if (!metadataSettled && !restaurantData) {
+    return (
+      <SafeAreaView style={styles.container} edges={['left', 'right']}>
+        <StatusBar barStyle="dark-content" backgroundColor={COLORS.branchManager.bg} />
+        <LoadingState message="Loading Branch Workspace..." themeMode="branch" />
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right']}>
       <StatusBar barStyle="dark-content" backgroundColor={COLORS.branchManager.bg} />
@@ -221,7 +232,7 @@ export const BranchDashboardScreen = ({ navigation }: any) => {
                 {formatBrandName(restaurantData?.name, restaurantData?.slug)}
               </Text>
               <Text style={styles.branchName}>
-                {branchDetail?.name || `Branch #${branchId || 'HQ'}`}
+                {branchDetail?.name || restaurantAnalytics?.branches?.[0]?.name || 'Assigned Branch'}
               </Text>
             </View>
             <View style={styles.statusChip}>

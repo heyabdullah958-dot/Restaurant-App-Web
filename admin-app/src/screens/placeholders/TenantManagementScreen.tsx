@@ -89,6 +89,7 @@ export const TenantManagementScreen = () => {
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [tenantScopeFilter, setTenantScopeFilter] = useState<'active' | 'inactive'>('active');
   const [brokenLogos, setBrokenLogos] = useState<Record<number, boolean>>({});
   const [uploadingLogoId, setUploadingLogoId] = useState<number | null>(null);
 
@@ -510,7 +511,12 @@ export const TenantManagementScreen = () => {
     }
   };
 
+  const activeBrandsCount = restaurants.filter((r) => r.is_active !== false).length;
+  const inactiveBrandsCount = restaurants.filter((r) => r.is_active === false).length;
+
   const filteredRestaurants = restaurants.filter((r) => {
+    const matchesScope = tenantScopeFilter === 'active' ? r.is_active !== false : r.is_active === false;
+    if (!matchesScope) return false;
     const term = searchQuery.toLowerCase();
     const displayName = formatBrandName(r.name, r.slug).toLowerCase();
     return (
@@ -556,6 +562,44 @@ export const TenantManagementScreen = () => {
         />
       </View>
 
+      {/* Active vs Inactive/Sandbox Filter Tabs */}
+      <View style={styles.tenantFilterRow}>
+        <TouchableOpacity
+          style={[
+            styles.tenantFilterChip,
+            tenantScopeFilter === 'active' && styles.tenantFilterChipActive,
+          ]}
+          onPress={() => setTenantScopeFilter('active')}
+          activeOpacity={0.8}
+        >
+          <Text
+            style={[
+              styles.tenantFilterText,
+              tenantScopeFilter === 'active' && styles.tenantFilterTextActive,
+            ]}
+          >
+            ✅ Active Brands ({activeBrandsCount})
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[
+            styles.tenantFilterChip,
+            tenantScopeFilter === 'inactive' && styles.tenantFilterChipActive,
+          ]}
+          onPress={() => setTenantScopeFilter('inactive')}
+          activeOpacity={0.8}
+        >
+          <Text
+            style={[
+              styles.tenantFilterText,
+              tenantScopeFilter === 'inactive' && styles.tenantFilterTextActive,
+            ]}
+          >
+            🧪 Inactive & Sandbox ({inactiveBrandsCount})
+          </Text>
+        </TouchableOpacity>
+      </View>
+
       {/* Brand Roster List */}
       {fetchError && restaurants.length === 0 ? (
         <ErrorState
@@ -586,11 +630,19 @@ export const TenantManagementScreen = () => {
           ListEmptyComponent={
             <EmptyState
               icon={searchQuery ? '🔍' : '🏢'}
-              title={searchQuery ? 'No Matching Brands' : 'No Brands Onboarded'}
+              title={
+                searchQuery
+                  ? 'No Matching Brands'
+                  : tenantScopeFilter === 'inactive'
+                  ? 'No Inactive or Sandbox Brands'
+                  : 'No Active Brands Onboarded'
+              }
               description={
                 searchQuery
                   ? `No restaurant brands match "${searchQuery}".`
-                  : 'No restaurant brands have been onboarded yet. Tap "+ Onboard Brand" to create the first tenant.'
+                  : tenantScopeFilter === 'inactive'
+                  ? 'Disabled brands, Phase 2 tenants, and Play Review sandbox stores appear here.'
+                  : 'No active restaurant brands found. Tap "+ Onboard Brand" to create the first tenant.'
               }
               themeMode="super"
             />
@@ -1262,6 +1314,34 @@ const styles = StyleSheet.create({
   searchContainer: {
     paddingHorizontal: SPACING.md,
     marginBottom: SPACING.sm,
+  },
+  tenantFilterRow: {
+    flexDirection: 'row',
+    paddingHorizontal: SPACING.md,
+    gap: SPACING.xs,
+    marginBottom: SPACING.sm,
+  },
+  tenantFilterChip: {
+    flex: 1,
+    paddingVertical: 8,
+    paddingHorizontal: SPACING.sm,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: COLORS.superAdmin.border,
+    backgroundColor: COLORS.superAdmin.card,
+    alignItems: 'center',
+  },
+  tenantFilterChipActive: {
+    backgroundColor: COLORS.superAdmin.accent,
+    borderColor: COLORS.superAdmin.accent,
+  },
+  tenantFilterText: {
+    color: COLORS.superAdmin.muted,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  tenantFilterTextActive: {
+    color: '#FFFFFF',
   },
   searchInput: {
     backgroundColor: COLORS.superAdmin.card,

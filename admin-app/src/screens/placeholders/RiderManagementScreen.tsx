@@ -15,6 +15,8 @@ import {
   Platform,
   ScrollView,
   KeyboardAvoidingView,
+  Keyboard,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
@@ -48,7 +50,15 @@ const matchesRiderBrand = (r: BranchRider, brandKey: string, restName?: string):
   return false;
 };
 
-export const RiderManagementScreen = () => {
+const normalizePkPhoneInput = (raw?: string | null): string => {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.startsWith('92') && digits.length >= 12) {
+    return `0${digits.slice(2, 12)}`.slice(0, 11);
+  }
+  return digits.slice(0, 11);
+};
+
+export const RiderManagementScreen = ({ route }: any) => {
   const dispatch = useAppDispatch();
   const { user, role, branchId, restaurantId } = useAppSelector((state) => state.auth);
   const { riders, isLoading, searchQuery, statusFilter, error } = useAppSelector(
@@ -56,6 +66,21 @@ export const RiderManagementScreen = () => {
   );
 
   const isSuper = role === 'super_admin';
+  const { height: windowHeight } = useWindowDimensions();
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  useEffect(() => {
+    const showSub = Keyboard.addListener('keyboardDidShow', (e) => {
+      setKeyboardHeight(e.endCoordinates?.height || 0);
+    });
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   // Role-based theme tokens
   const themeBg = isSuper ? COLORS.superAdmin.bg : COLORS.branchManager.bg;
@@ -65,20 +90,25 @@ export const RiderManagementScreen = () => {
   const themeAccent = isSuper ? COLORS.superAdmin.accent : COLORS.branchManager.primary;
   const themeBorder = isSuper ? COLORS.superAdmin.border : COLORS.branchManager.border;
 
-  // Super Admin Brand Filter & Brand-Manager Branches
+  // Super Admin Brand/Branch Filter & Brand-Manager Branches
   const [brandFilter, setBrandFilter] = useState<string>('ALL');
+  const [branchFilter, setBranchFilter] = useState<string>('ALL');
+  const [includeInactive, setIncludeInactive] = useState<boolean>(false);
   const [restaurantsList, setRestaurantsList] = useState<any[]>([]);
   const [managerBranches, setManagerBranches] = useState<any[]>([]);
   const [manualRefreshing, setManualRefreshing] = useState(false);
 
   useEffect(() => {
     if (isSuper) {
-      fetchRestaurants()
+      fetchRestaurants(includeInactive)
         .then((res: any) => {
           const list = Array.isArray(res) ? res : (res?.results || []);
-          setRestaurantsList(
-            list.map((r: any) => ({ ...r, name: formatBrandName(r.name, r.slug) }))
-          );
+          const normalized = list.map((r: any) => ({ ...r, name: formatBrandName(r.name, r.slug) }));
+          setRestaurantsList(normalized);
+          if (brandFilter !== 'ALL' && !normalized.some((r: any) => String(r.id) === String(brandFilter))) {
+            setBrandFilter('ALL');
+            setBranchFilter('ALL');
+          }
         })
         .catch(() => {});
     } else if (!branchId && restaurantId) {
@@ -89,7 +119,7 @@ export const RiderManagementScreen = () => {
         })
         .catch(() => setManagerBranches([]));
     }
-  }, [isSuper, branchId, restaurantId]);
+  }, [isSuper, branchId, restaurantId, includeInactive]);
 
   // Add / Edit Modal State
   const [modalVisible, setModalVisible] = useState(false);
@@ -102,13 +132,48 @@ export const RiderManagementScreen = () => {
   const [modalBranchId, setModalBranchId] = useState<number | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // Sync brand & branch pre-selection when launched from Dispatch Modal ("Go to Rider Roster ->")
+  useEffect(() => {
+    const paramRestId = route?.params?.restaurantId;
+    const paramBranchId = route?.params?.branchId;
+    const paramNonce = route?.params?.navNonce;
+    if (paramNonce === undefined && paramRestId === undefined && paramBranchId === undefined) return;
+
+    if (isSuper) {
+      if (paramRestId !== undefined && paramRestId !== null) {
+        setBrandFilter(String(paramRestId));
+        setModalBrandId(Number(paramRestId));
+      } else {
+        setBrandFilter('ALL');
+      }
+      if (paramBranchId !== undefined && paramBranchId !== null) {
+        setBranchFilter(String(paramBranchId));
+        setModalBranchId(Number(paramBranchId));
+      } else {
+        setBranchFilter('ALL');
+      }
+    } else if (!branchId && paramBranchId !== undefined && paramBranchId !== null) {
+      setBranchFilter(String(paramBranchId));
+      setModalBranchId(Number(paramBranchId));
+    }
+    dispatch(setStatusFilter('ALL'));
+  }, [
+    route?.params?.restaurantId,
+    route?.params?.branchId,
+    route?.params?.navNonce,
+    isSuper,
+    branchId,
+    dispatch,
+  ]);
+
   const activeBranchId = branchId || undefined;
   const scopeParams = useMemo(
     () => ({
       branch_id: activeBranchId,
       restaurant_id: !isSuper && !activeBranchId ? (restaurantId ?? undefined) : undefined,
+      include_inactive: isSuper && includeInactive ? true : undefined,
     }),
-    [activeBranchId, isSuper, restaurantId]
+    [activeBranchId, isSuper, restaurantId, includeInactive]
   );
 
   // Real-time synchronization when Riders screen gains focus & silent 6s live interval
@@ -167,12 +232,21 @@ export const RiderManagementScreen = () => {
           ? restaurantsList.find((r) => String(r.id) === String(brandFilter))
           : restaurantsList[0];
       const initialBrandId = preferredBrand ? preferredBrand.id : null;
-      const initialBranchId = preferredBrand?.branches?.[0]?.id || null;
+      const preferredBranches = preferredBrand?.branches || [];
+      const matchingBranch =
+        branchFilter !== 'ALL'
+          ? preferredBranches.find((b: any) => String(b.id) === String(branchFilter))
+          : null;
+      const initialBranchId = matchingBranch?.id ?? preferredBranches[0]?.id ?? null;
       setModalBrandId(initialBrandId);
       setModalBranchId(initialBranchId);
     } else {
       setModalBrandId(restaurantId ?? null);
-      setModalBranchId(branchId || managerBranches[0]?.id || null);
+      const selectedMgrBranch =
+        !branchId && branchFilter !== 'ALL'
+          ? managerBranches.find((b: any) => String(b.id) === String(branchFilter))
+          : null;
+      setModalBranchId(branchId || selectedMgrBranch?.id || managerBranches[0]?.id || null);
     }
     setModalVisible(true);
   };
@@ -180,7 +254,7 @@ export const RiderManagementScreen = () => {
   const openEditModal = (rider: BranchRider) => {
     setEditingRider(rider);
     setName(rider.name);
-    setPhone(rider.phone);
+    setPhone(normalizePkPhoneInput(rider.phone));
     setVehicleType(rider.vehicle_type || 'BIKE');
     setStatus(rider.status);
     setModalBranchId(rider.branch || null);
@@ -193,11 +267,11 @@ export const RiderManagementScreen = () => {
       Alert.alert('Validation Error', 'Rider full name must be at least 2 characters.');
       return;
     }
-    const cleanedPhone = phone.replace(/[\s\-()]/g, '');
-    if (!/^(\+92|92|0)3\d{9}$/.test(cleanedPhone)) {
+    const cleanedPhone = phone.replace(/\D/g, '');
+    if (!/^03\d{9}$/.test(cleanedPhone)) {
       Alert.alert(
         'Invalid Phone Number',
-        'Please enter a valid 11-digit Pakistani mobile number (e.g. 03001234567 or +923001234567).'
+        'Please enter a valid 11-digit Pakistani mobile number starting with 03 (e.g. 03001234567).'
       );
       return;
     }
@@ -218,7 +292,7 @@ export const RiderManagementScreen = () => {
             id: editingRider.id,
             data: {
               name: name.trim(),
-              phone: phone.trim(),
+              phone: cleanedPhone,
               vehicle_type: vehicleType,
               status,
               ...((isSuper || !branchId) && modalBranchId ? { branch: modalBranchId } : {}),
@@ -228,7 +302,7 @@ export const RiderManagementScreen = () => {
       } else {
         const payload: Partial<BranchRider> = {
           name: name.trim(),
-          phone: phone.trim(),
+          phone: cleanedPhone,
           vehicle_type: vehicleType,
           status,
           is_active: true,
@@ -275,10 +349,28 @@ export const RiderManagementScreen = () => {
     [restaurantsList, brandFilter]
   );
 
+  const activeBrandBranches = useMemo(() => {
+    if (isSuper) {
+      return Array.isArray(activeBrandObj?.branches) ? activeBrandObj.branches : [];
+    }
+    return !branchId ? managerBranches : [];
+  }, [isSuper, activeBrandObj, branchId, managerBranches]);
+
+  const activeFilterBranchObj = useMemo(
+    () => activeBrandBranches.find((b: any) => String(b.id) === String(branchFilter)),
+    [activeBrandBranches, branchFilter]
+  );
+
   const brandScopedRiders = useMemo(() => {
-    if (!isSuper || brandFilter === 'ALL') return riders;
-    return riders.filter((r) => matchesRiderBrand(r, brandFilter, activeBrandObj?.name));
-  }, [riders, isSuper, brandFilter, activeBrandObj]);
+    let list = riders;
+    if (isSuper && brandFilter !== 'ALL') {
+      list = list.filter((r) => matchesRiderBrand(r, brandFilter, activeBrandObj?.name));
+    }
+    if (branchFilter !== 'ALL') {
+      list = list.filter((r) => String(r.branch) === String(branchFilter));
+    }
+    return list;
+  }, [riders, isSuper, brandFilter, branchFilter, activeBrandObj]);
 
   const statusCounts = useMemo(
     () => ({
@@ -306,11 +398,15 @@ export const RiderManagementScreen = () => {
   const activeBrandLabel = isSuper
     ? brandFilter === 'ALL'
       ? 'all brands'
+      : activeFilterBranchObj?.name
+      ? `${activeBrandObj?.name || 'selected brand'} (${activeFilterBranchObj.name})`
       : activeBrandObj?.name || 'selected brand'
     : user?.restaurantName
     ? formatBrandName(user.restaurantName)
     : branchId
     ? 'your branch'
+    : activeFilterBranchObj?.name
+    ? `${activeFilterBranchObj.name}`
     : 'your brand';
 
   const scopePhrase = isSuper
@@ -460,6 +556,7 @@ export const RiderManagementScreen = () => {
               ]}
               onPress={() => {
                 setBrandFilter('ALL');
+                setBranchFilter('ALL');
                 dispatch(setStatusFilter('ALL'));
               }}
               activeOpacity={0.7}
@@ -486,6 +583,7 @@ export const RiderManagementScreen = () => {
                   ]}
                   onPress={() => {
                     setBrandFilter(String(rest.id));
+                    setBranchFilter('ALL');
                     dispatch(setStatusFilter('ALL'));
                   }}
                   activeOpacity={0.7}
@@ -498,6 +596,82 @@ export const RiderManagementScreen = () => {
                     ]}
                   >
                     🏪 {rest.name} ({count})
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+            <TouchableOpacity
+              style={[
+                styles.brandChip,
+                includeInactive && { backgroundColor: 'rgba(139, 92, 246, 0.25)', borderColor: '#8B5CF6' },
+              ]}
+              onPress={() => setIncludeInactive((v) => !v)}
+              activeOpacity={0.7}
+            >
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.brandChipText,
+                  { color: includeInactive ? '#C4B5FD' : themeMuted },
+                ]}
+              >
+                {includeInactive ? '🧪 Sandbox: On' : '🧪 Sandbox: Off'}
+              </Text>
+            </TouchableOpacity>
+          </ScrollView>
+        </View>
+      ) : null}
+
+      {/* HQ Brand-Scoped Branch Filter Chips (or Brand-Level Manager Branch Chips) */}
+      {(isSuper && brandFilter !== 'ALL' && activeBrandBranches.length > 0) ||
+      (!isSuper && !branchId && activeBrandBranches.length > 0) ? (
+        <View style={styles.brandBar}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.brandChipsScroll}
+            contentContainerStyle={styles.brandChipsContainer}
+          >
+            <TouchableOpacity
+              style={[
+                styles.branchFilterChip,
+                !isSuper && { borderColor: themeBorder, backgroundColor: themeCard },
+                branchFilter === 'ALL' && { backgroundColor: themeAccent, borderColor: themeAccent },
+              ]}
+              onPress={() => setBranchFilter('ALL')}
+              activeOpacity={0.7}
+            >
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.branchFilterChipText,
+                  { color: branchFilter === 'ALL' ? '#FFFFFF' : themeMuted },
+                ]}
+              >
+                All Branches
+              </Text>
+            </TouchableOpacity>
+            {activeBrandBranches.map((br: any) => {
+              const isSelected = String(branchFilter) === String(br.id);
+              return (
+                <TouchableOpacity
+                  key={br.id}
+                  style={[
+                    styles.branchFilterChip,
+                    !isSuper && { borderColor: themeBorder, backgroundColor: themeCard },
+                    isSelected && { backgroundColor: themeAccent, borderColor: themeAccent },
+                  ]}
+                  onPress={() => setBranchFilter(String(br.id))}
+                  activeOpacity={0.7}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.branchFilterChipText,
+                      { color: isSelected ? '#FFFFFF' : themeMuted },
+                    ]}
+                  >
+                    📍 {br.name}
                   </Text>
                 </TouchableOpacity>
               );
@@ -612,15 +786,31 @@ export const RiderManagementScreen = () => {
       {/* Add / Edit Rider Modal */}
       <Modal visible={modalVisible} transparent animationType="slide" onRequestClose={() => setModalVisible(false)}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={[
+            styles.modalOverlay,
+            Platform.OS === 'android' && keyboardHeight > 0
+              ? { paddingBottom: keyboardHeight + SPACING.xs, justifyContent: 'flex-end' }
+              : null,
+          ]}
         >
           <TouchableOpacity
             style={StyleSheet.absoluteFill}
             activeOpacity={1}
             onPress={() => setModalVisible(false)}
           />
-          <View style={[styles.modalCard, { backgroundColor: themeCard }]}>
+          <View
+            style={[
+              styles.modalCard,
+              {
+                backgroundColor: themeCard,
+                maxHeight:
+                  keyboardHeight > 0
+                    ? Math.max(240, windowHeight - keyboardHeight - 40)
+                    : Math.round(windowHeight * 0.88),
+              },
+            ]}
+          >
             <View style={styles.modalHeaderRow}>
               <Text style={[styles.modalTitle, { color: themeText, marginBottom: 0, flex: 1 }]}>
                 {editingRider ? 'Edit Rider Profile' : 'Add New Branch Rider'}
@@ -631,9 +821,11 @@ export const RiderManagementScreen = () => {
             </View>
 
             <ScrollView
+              style={styles.modalBodyScroll}
               keyboardShouldPersistTaps="handled"
+              nestedScrollEnabled
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ paddingBottom: SPACING.sm }}
+              contentContainerStyle={{ paddingBottom: SPACING.md }}
             >
               <Text style={[styles.inputLabel, { color: themeMuted }]}>Rider Full Name *</Text>
               <TextInput
@@ -644,16 +836,31 @@ export const RiderManagementScreen = () => {
                 onChangeText={setName}
               />
 
-              <Text style={[styles.inputLabel, { color: themeMuted }]}>Phone Number *</Text>
+              <Text style={[styles.inputLabel, { color: themeMuted }]}>Phone Number (11 Digits) *</Text>
               <TextInput
-                style={[styles.modalInput, { color: themeText, borderColor: themeBorder, backgroundColor: themeBg }]}
-                placeholder="e.g. 03001234567"
+                style={[
+                  styles.modalInput,
+                  { color: themeText, borderColor: themeBorder, backgroundColor: themeBg, marginBottom: 4 },
+                ]}
+                placeholder="03XXXXXXXXX"
                 placeholderTextColor={themeMuted}
-                keyboardType="phone-pad"
-                maxLength={13}
+                keyboardType="number-pad"
+                maxLength={11}
                 value={phone}
-                onChangeText={setPhone}
+                onChangeText={(v) => setPhone(v.replace(/\D/g, '').slice(0, 11))}
               />
+              <Text
+                style={[
+                  styles.phoneHintText,
+                  {
+                    color: /^03\d{9}$/.test(phone)
+                      ? '#10B981'
+                      : themeMuted,
+                  },
+                ]}
+              >
+                {phone.length}/11 digits · Format: 03XXXXXXXXX
+              </Text>
 
               {/* Super Admin Brand & Branch Picker OR Brand-Level Manager Branch Picker */}
               {isSuper ? (
@@ -1002,9 +1209,18 @@ const styles = StyleSheet.create({
   modalCard: {
     width: '100%',
     maxHeight: '90%',
+    flexShrink: 1,
     borderRadius: RADIUS.lg,
     padding: SPACING.lg,
     ...SHADOWS.large,
+  },
+  modalBodyScroll: {
+    flexShrink: 1,
+  },
+  phoneHintText: {
+    fontSize: 11,
+    fontWeight: '600',
+    marginBottom: SPACING.md,
   },
   modalHeaderRow: {
     flexDirection: 'row',
@@ -1085,6 +1301,21 @@ const styles = StyleSheet.create({
   brandChipText: {
     fontSize: 12,
     fontWeight: '700',
+  },
+  branchFilterChip: {
+    flexShrink: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: RADIUS.round,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
+  },
+  branchFilterChipText: {
+    fontSize: 11,
+    fontWeight: '600',
   },
   brandTagContainer: {
     flexDirection: 'row',

@@ -18,7 +18,7 @@ const initialState: AnalyticsState = {
 
 export const fetchAnalyticsThunk = createAsyncThunk(
   'analytics/fetchAnalytics',
-  async (params: { isRefresh?: boolean } | undefined, { rejectWithValue }) => {
+  async (params: { isRefresh?: boolean; isSilent?: boolean } | undefined, { rejectWithValue }) => {
     try {
       const analytics = await fetchPlatformAnalytics();
       return analytics;
@@ -48,7 +48,9 @@ const analyticsSlice = createSlice({
   },
   extraReducers: (builder) => {
     builder.addCase(fetchAnalyticsThunk.pending, (state, action) => {
-      if (action.meta.arg?.isRefresh) {
+      if (action.meta.arg?.isSilent) {
+        // Silent background focus refresh leaves loading & pull-refresh spinners untouched
+      } else if (action.meta.arg?.isRefresh) {
         state.isRefreshing = true;
       } else if (!state.data) {
         state.isLoading = true;

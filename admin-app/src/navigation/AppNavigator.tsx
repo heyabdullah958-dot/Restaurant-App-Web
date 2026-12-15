@@ -78,7 +78,7 @@ export const SUPER_MORE_ITEMS = [
   { title: 'Tenant Registry', route: 'TenantManagement', description: 'Manage restaurant brands, branches & menus', icon: '🏢', accentBg: 'rgba(6, 182, 212, 0.15)', accentColor: '#06B6D4' },
   { title: 'Customer CRM', route: 'CustomerManagement', description: 'User accounts, loyalty points & order history', icon: '👥', accentBg: 'rgba(139, 92, 246, 0.15)', accentColor: '#8B5CF6' },
   { title: 'Manager Accounts', route: 'ManagerManagement', description: 'Branch manager logins & password controls', icon: '🔐', accentBg: 'rgba(245, 158, 11, 0.15)', accentColor: '#F59E0B' },
-  { title: 'Notifications', route: 'NotificationCenter', description: 'FCM push broadcasts & targeted alerts', icon: '🔔', accentBg: 'rgba(59, 130, 246, 0.15)', accentColor: '#3B82F6' },
+  { title: 'Notifications', route: 'NotificationCenter', description: 'In-app broadcasts & targeted alerts', icon: '🔔', accentBg: 'rgba(59, 130, 246, 0.15)', accentColor: '#3B82F6' },
   { title: 'Promo Codes', route: 'PromoManagement', description: 'Discount vouchers & usage limits', icon: '🎟️', accentBg: 'rgba(236, 72, 153, 0.15)', accentColor: '#EC4899' },
   { title: 'Flash Deals', route: 'FlashDealManagement', description: 'Time-limited promotional discounts', icon: '⚡', accentBg: 'rgba(239, 68, 68, 0.15)', accentColor: '#EF4444' },
   { title: 'Dine-In Reels', route: 'DineInPostManagement', description: 'Video highlights & sizzle reels for Dine-In feed', icon: '🎬', accentBg: 'rgba(239, 68, 68, 0.15)', accentColor: '#EF4444' },

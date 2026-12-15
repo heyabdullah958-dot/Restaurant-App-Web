@@ -1,4 +1,5 @@
 import logging
+import re
 from rest_framework import serializers
 from .models import Coupon, FlashDeal
 
@@ -138,6 +139,12 @@ class CouponSerializer(serializers.ModelSerializer):
             data_copy['discount_type'] = data_copy['discount_type'].lower()
         if 'code' in data_copy and isinstance(data_copy['code'], str):
             data_copy['code'] = data_copy['code'].upper().strip()
+        for date_field, time_suffix in (('valid_from', '00:00:00+05:00'), ('valid_to', '23:59:59+05:00')):
+            raw_val = data_copy.get(date_field)
+            if isinstance(raw_val, str):
+                trimmed = raw_val.strip()
+                if re.fullmatch(r'\d{4}-\d{2}-\d{2}', trimmed):
+                    data_copy[date_field] = f'{trimmed}T{time_suffix}'
         return super().to_internal_value(data_copy)
 
     def validate(self, data):
@@ -146,8 +153,8 @@ class CouponSerializer(serializers.ModelSerializer):
         if discount_value is not None:
             if discount_value <= 0:
                 raise serializers.ValidationError({"discount_value": "Discount value must be greater than 0."})
-            if discount_type == 'percentage' and discount_value > 100:
-                raise serializers.ValidationError({"discount_value": "Percentage discount cannot exceed 100%."})
+            if discount_type == 'percentage' and discount_value > 90:
+                raise serializers.ValidationError({"discount_value": "Percentage discount cannot exceed 90%."})
 
         min_subtotal = data.get('min_subtotal', getattr(self.instance, 'min_subtotal', None))
         if min_subtotal is not None and min_subtotal < 0:

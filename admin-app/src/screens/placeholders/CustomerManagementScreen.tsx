@@ -23,6 +23,7 @@ import {
   fetchCustomerDetailThunk,
   adjustLoyaltyThunk,
   setCustomerSearchQuery,
+  setCustomerTypeFilter,
   clearSelectedCustomerDetail,
 } from '../../store/customerSlice';
 import { CustomerProfile } from '../../services/api';
@@ -44,6 +45,8 @@ export const CustomerManagementScreen = () => {
   const dispatch = useAppDispatch();
   const {
     customers,
+    counts,
+    customerType,
     selectedCustomerDetail,
     isLoading,
     isRefreshing,
@@ -67,15 +70,20 @@ export const CustomerManagementScreen = () => {
   const [returnToDetailOnClose, setReturnToDetailOnClose] = useState(false);
 
   useEffect(() => {
-    dispatch(fetchCustomersThunk());
-  }, [dispatch]);
+    dispatch(fetchCustomersThunk({ customerType }));
+  }, [dispatch, customerType]);
 
   const handleRefresh = () => {
-    dispatch(fetchCustomersThunk({ isRefresh: true }));
+    dispatch(fetchCustomersThunk({ search: searchQuery, customerType, isRefresh: true }));
   };
 
   const handleSearchSubmit = () => {
-    dispatch(fetchCustomersThunk({ search: searchQuery }));
+    dispatch(fetchCustomersThunk({ search: searchQuery, customerType }));
+  };
+
+  const handleSwitchCustomerTab = (nextType: 'active' | 'guests_zero') => {
+    if (nextType === customerType) return;
+    dispatch(setCustomerTypeFilter(nextType));
   };
 
   const openDetailModal = (customer: CustomerProfile) => {
@@ -228,7 +236,11 @@ export const CustomerManagementScreen = () => {
           </Text>
         </View>
         <View style={[styles.countBadge, { flexShrink: 0 }]}>
-          <Text style={styles.countBadgeText}>{customers.length} Profiles</Text>
+          <Text style={styles.countBadgeText}>
+            {customerType === 'guests_zero'
+              ? `${counts.guests_zero || filteredCustomers.length} Empty Guests`
+              : `${counts.active || filteredCustomers.length} Customers`}
+          </Text>
         </View>
       </View>
 
@@ -242,6 +254,28 @@ export const CustomerManagementScreen = () => {
           onChangeText={(val) => dispatch(setCustomerSearchQuery(val))}
           onSubmitEditing={handleSearchSubmit}
         />
+      </View>
+
+      {/* Customer Segmentation Tabs (Real Customers first vs Zero-Order Anonymous Guests) */}
+      <View style={styles.crmTabRow}>
+        <TouchableOpacity
+          style={[styles.crmTabChip, customerType === 'active' && styles.crmTabChipActive]}
+          onPress={() => handleSwitchCustomerTab('active')}
+          activeOpacity={0.8}
+        >
+          <Text style={[styles.crmTabText, customerType === 'active' && styles.crmTabTextActive]}>
+            👥 Customers ({counts.active})
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.crmTabChip, customerType === 'guests_zero' && styles.crmTabChipActive]}
+          onPress={() => handleSwitchCustomerTab('guests_zero')}
+          activeOpacity={0.8}
+        >
+          <Text style={[styles.crmTabText, customerType === 'guests_zero' && styles.crmTabTextActive]}>
+            👤 0-Order Guests ({counts.guests_zero})
+          </Text>
+        </TouchableOpacity>
       </View>
 
       {/* Customer List */}
@@ -274,11 +308,19 @@ export const CustomerManagementScreen = () => {
           ListEmptyComponent={
             <EmptyState
               icon={searchQuery ? '🔍' : '👥'}
-              title={searchQuery ? 'No Matching Customers' : 'No Customers Registered'}
+              title={
+                searchQuery
+                  ? 'No Matching Customers'
+                  : customerType === 'guests_zero'
+                  ? 'No Zero-Order Guest Sessions'
+                  : 'No Registered Customers Yet'
+              }
               description={
                 searchQuery
                   ? `No customer profiles match "${searchQuery}".`
-                  : 'Customer accounts and order history will automatically populate here as orders are placed.'
+                  : customerType === 'guests_zero'
+                  ? 'Anonymous guest accounts with zero orders appear here when created.'
+                  : 'Registered customers and guests with placed orders appear here.'
               }
               themeMode="super"
             />
@@ -696,6 +738,34 @@ const styles = StyleSheet.create({
   searchContainer: {
     paddingHorizontal: SPACING.md,
     marginBottom: SPACING.sm,
+  },
+  crmTabRow: {
+    flexDirection: 'row',
+    paddingHorizontal: SPACING.md,
+    gap: SPACING.xs,
+    marginBottom: SPACING.sm,
+  },
+  crmTabChip: {
+    flex: 1,
+    paddingVertical: 8,
+    paddingHorizontal: SPACING.sm,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: COLORS.superAdmin.border,
+    backgroundColor: COLORS.superAdmin.card,
+    alignItems: 'center',
+  },
+  crmTabChipActive: {
+    backgroundColor: COLORS.superAdmin.accent,
+    borderColor: COLORS.superAdmin.accent,
+  },
+  crmTabText: {
+    color: COLORS.superAdmin.muted,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  crmTabTextActive: {
+    color: '#FFFFFF',
   },
   searchInput: {
     backgroundColor: COLORS.superAdmin.card,

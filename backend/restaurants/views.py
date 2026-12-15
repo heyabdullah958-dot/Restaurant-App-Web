@@ -451,6 +451,7 @@ class AdminBranchRiderViewSet(viewsets.ModelViewSet):
         status_param = self.request.query_params.get('status')
         is_active_param = self.request.query_params.get('is_active')
         allow_global_param = self.request.query_params.get('allow_global')
+        include_inactive = (self.request.query_params.get('include_inactive') or '').strip().lower() in ('true', '1')
 
         is_super = bool(user and user.is_superuser)
         allow_global = is_super and (allow_global_param in ['true', '1'])
@@ -465,6 +466,9 @@ class AdminBranchRiderViewSet(viewsets.ModelViewSet):
                 base_qs = base_qs.filter(branch__restaurant=managed_restaurant)
             else:
                 return BranchRider.objects.none()
+        elif not include_inactive and not branch_id and not restaurant_id:
+            # Default HQ Riders feed hides inactive/sandbox brands (e.g. playreview_sandbox)
+            base_qs = base_qs.filter(branch__restaurant__is_active=True)
 
         status_filter = status_param.upper() if status_param else None
         is_act_filter = True if (is_active_param and is_active_param.lower() in ['true', '1']) else (False if (is_active_param and is_active_param.lower() in ['false', '0']) else None)
@@ -664,6 +668,10 @@ class RestaurantReviewViewSet(viewsets.ModelViewSet):
                 qs = qs.filter(restaurant_id=int(pr_str))
             else:
                 qs = qs.filter(restaurant__slug=param_restaurant)
+        else:
+            include_inactive = (self.request.query_params.get('include_inactive') or '').strip().lower() in ('true', '1')
+            if not include_inactive:
+                qs = qs.filter(restaurant__is_active=True)
 
         return qs.order_by('-created_at')
 

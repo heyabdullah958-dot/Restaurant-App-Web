@@ -93,6 +93,7 @@ export const OrderManagementScreen = ({ navigation, route }: any) => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const [restaurantsList, setRestaurantsList] = useState<any[]>([]);
+  const [includeInactive, setIncludeInactive] = useState<boolean>(false);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -103,12 +104,17 @@ export const OrderManagementScreen = ({ navigation, route }: any) => {
 
   useEffect(() => {
     if (!isSuper) return;
-    fetchRestaurants()
+    fetchRestaurants(includeInactive)
       .then((res) => {
-        setRestaurantsList(res.results || []);
+        const list = res.results || [];
+        setRestaurantsList(list);
+        if (brandFilter !== 'ALL' && !list.some((r: any) => String(r.id) === String(brandFilter))) {
+          setBrandFilter('ALL');
+          setBranchFilter('ALL');
+        }
       })
       .catch(() => {});
-  }, [isSuper]);
+  }, [isSuper, includeInactive]);
 
   useEffect(() => {
     const targetTab = route?.params?.targetTab;
@@ -163,10 +169,11 @@ export const OrderManagementScreen = ({ navigation, route }: any) => {
         ...(branchFilter !== 'ALL' ? { branch_id: branchFilter } : {}),
         ...(orderTypeFilter !== 'ALL' ? { order_type: orderTypeFilter } : {}),
         ...(debouncedSearch ? { search: debouncedSearch } : {}),
+        ...(includeInactive ? { include_inactive: true } : {}),
         ...extra,
       };
     },
-    [isSuper, brandFilter, branchFilter, orderTypeFilter, debouncedSearch]
+    [isSuper, brandFilter, branchFilter, orderTypeFilter, debouncedSearch, includeInactive]
   );
 
   // Real-time synchronization on screen focus (+ quiet 15s live poll for HQ Super Admin)
@@ -792,6 +799,22 @@ export const OrderManagementScreen = ({ navigation, route }: any) => {
                 </TouchableOpacity>
               );
             })}
+            <TouchableOpacity
+              style={[
+                styles.hqSubChip,
+                includeInactive && { backgroundColor: 'rgba(139, 92, 246, 0.22)', borderColor: '#8B5CF6' },
+              ]}
+              onPress={() => setIncludeInactive((v) => !v)}
+            >
+              <Text
+                style={[
+                  styles.hqSubChipText,
+                  { color: includeInactive ? '#C4B5FD' : themeMuted },
+                ]}
+              >
+                {includeInactive ? '🧪 Sandbox: On' : '🧪 Sandbox: Off'}
+              </Text>
+            </TouchableOpacity>
           </ScrollView>
         </View>
       ) : null}
@@ -1091,8 +1114,16 @@ export const OrderManagementScreen = ({ navigation, route }: any) => {
                 <TouchableOpacity
                   style={[styles.rosterShortcutBtn, { backgroundColor: themeAccent }]}
                   onPress={() => {
+                    const targetOrder = dispatchTargetOrder;
                     setDispatchModalVisible(false);
-                    if (navigation) navigation.navigate('RiderManagement');
+                    if (navigation) {
+                      navigation.navigate('RiderManagement', {
+                        restaurantId: targetOrder?.restaurant ?? undefined,
+                        branchId: targetOrder?.branch_id ?? undefined,
+                        branchName: targetOrder?.branch_name ?? undefined,
+                        navNonce: Date.now(),
+                      });
+                    }
                   }}
                 >
                   <Text style={styles.rosterShortcutText}>Go to Rider Roster →</Text>

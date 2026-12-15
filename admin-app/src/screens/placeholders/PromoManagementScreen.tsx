@@ -30,6 +30,8 @@ import {
   Card,
   ConfirmModal,
   formatHumanDate,
+  toPktIsoDate,
+  getPktTodayIsoDate,
   LoadingState,
   ErrorState,
   EmptyState,
@@ -41,11 +43,7 @@ const formatBrandName = (name?: string | null, slug?: string | null): string => 
   return name || 'Brand';
 };
 
-const getDefaultExpiryDate = () => {
-  const d = new Date();
-  d.setDate(d.getDate() + 30);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
+const getDefaultExpiryDate = () => getPktTodayIsoDate(30);
 
 const isValidIsoDate = (dateStr: string): boolean => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
@@ -158,10 +156,45 @@ export const PromoManagementScreen = () => {
     const rawPerUser = coupon.per_user_limit ?? 1;
     setPerUserLimit(String(rawPerUser));
     const rawDate = coupon.valid_to || coupon.valid_until || '';
-    setValidUntil(rawDate ? rawDate.slice(0, 10) : getDefaultExpiryDate());
+    setValidUntil(toPktIsoDate(rawDate) || getDefaultExpiryDate());
     setSelectedRestId(coupon.restaurant ?? null);
     setFormError(null);
     setModalVisible(true);
+  };
+
+  const handleSelectDiscountType = (nextType: 'FLAT' | 'PERCENTAGE') => {
+    if (nextType === discountType) return;
+    setDiscountType(nextType);
+    setFormError(null);
+    const trimmedVal = discountValue.trim();
+    const numericVal = Number(trimmedVal);
+    if (nextType === 'PERCENTAGE') {
+      if (!trimmedVal || trimmedVal === '100' || !Number.isFinite(numericVal) || numericVal > 90) {
+        setDiscountValue('10');
+      }
+    } else if (!editingCoupon && (trimmedVal === '10' || !trimmedVal)) {
+      setDiscountValue('100');
+    }
+  };
+
+  const submitCouponPayload = async (payload: Partial<PromoCoupon>, trimmedCode: string) => {
+    setIsSubmitting(true);
+    try {
+      if (editingCoupon) {
+        await dispatch(updateCouponThunk({ id: editingCoupon.id, data: payload })).unwrap();
+        Alert.alert('Success', `Coupon '${trimmedCode}' updated!`);
+      } else {
+        await dispatch(createCouponThunk(payload)).unwrap();
+        Alert.alert('Success', `Coupon '${trimmedCode}' created!`);
+      }
+      setModalVisible(false);
+    } catch (err: any) {
+      const msg = typeof err === 'string' ? err : err?.message || 'Failed to save coupon';
+      setFormError(msg);
+      Alert.alert('Error', msg);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleSaveCoupon = async () => {
@@ -180,8 +213,8 @@ export const PromoManagementScreen = () => {
       Alert.alert('Validation Error', msg);
       return;
     }
-    if (discountType === 'PERCENTAGE' && parsedDiscount > 100) {
-      const msg = 'Percentage discount cannot exceed 100%.';
+    if (discountType === 'PERCENTAGE' && (parsedDiscount < 1 || parsedDiscount > 90)) {
+      const msg = 'Percentage discount must be between 1% and 90%.';
       setFormError(msg);
       Alert.alert('Validation Error', msg);
       return;
@@ -248,23 +281,25 @@ export const PromoManagementScreen = () => {
       restaurant: selectedRestId,
     };
 
-    setIsSubmitting(true);
-    try {
-      if (editingCoupon) {
-        await dispatch(updateCouponThunk({ id: editingCoupon.id, data: payload })).unwrap();
-        Alert.alert('Success', `Coupon '${trimmedCode}' updated!`);
-      } else {
-        await dispatch(createCouponThunk(payload)).unwrap();
-        Alert.alert('Success', `Coupon '${trimmedCode}' created!`);
-      }
-      setModalVisible(false);
-    } catch (err: any) {
-      const msg = typeof err === 'string' ? err : err?.message || 'Failed to save coupon';
-      setFormError(msg);
-      Alert.alert('Error', msg);
-    } finally {
-      setIsSubmitting(false);
+    if (discountType === 'PERCENTAGE' && parsedDiscount > 75) {
+      Alert.alert(
+        'High Discount Warning',
+        `You are issuing a ${parsedDiscount}% discount coupon. Discounts above 75% heavily reduce margins. Proceed?`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Confirm & Save',
+            style: 'destructive',
+            onPress: () => {
+              void submitCouponPayload(payload, trimmedCode);
+            },
+          },
+        ]
+      );
+      return;
     }
+
+    await submitCouponPayload(payload, trimmedCode);
   };
 
   const handleConfirmDeleteCoupon = async () => {
@@ -479,7 +514,7 @@ export const PromoManagementScreen = () => {
                     styles.typeOption,
                     discountType === 'FLAT' && styles.typeOptionActive,
                   ]}
-                  onPress={() => setDiscountType('FLAT')}
+                  onPress={() => handleSelectDiscountType('FLAT')}
                 >
                   <Text
                     style={[
@@ -496,7 +531,7 @@ export const PromoManagementScreen = () => {
                     styles.typeOption,
                     discountType === 'PERCENTAGE' && styles.typeOptionActive,
                   ]}
-                  onPress={() => setDiscountType('PERCENTAGE')}
+                  onPress={() => handleSelectDiscountType('PERCENTAGE')}
                 >
                   <Text
                     style={[
@@ -512,14 +547,14 @@ export const PromoManagementScreen = () => {
               <View style={styles.formRow}>
                 <View style={styles.halfInput}>
                   <Text style={styles.inputLabel}>
-                    {discountType === 'FLAT' ? 'Discount (Rs)' : 'Discount (%)'}
+                    {discountType === 'FLAT' ? 'Discount (Rs)' : 'Discount (1–90%)'}
                   </Text>
                   <TextInput
                     style={styles.modalInput}
                     value={discountValue}
                     onChangeText={setDiscountValue}
                     keyboardType="numeric"
-                    placeholder="100"
+                    placeholder={discountType === 'FLAT' ? '100' : '10'}
                     placeholderTextColor={COLORS.superAdmin.muted}
                   />
                 </View>

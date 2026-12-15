@@ -136,12 +136,16 @@ class OrderListCreateView(generics.ListCreateAPIView):
             # Super-Admin global scope override with optional query parameter filtering
             restaurant_id = self.request.query_params.get('restaurant_id') or self.request.query_params.get('tenant_id')
             branch_id = self.request.query_params.get('branch_id')
+            include_inactive = (self.request.query_params.get('include_inactive') or '').strip().lower() in ('true', '1')
             if restaurant_id:
                 r_val = str(restaurant_id).strip()
                 if r_val.isascii() and r_val.isdigit():
                     queryset = queryset.filter(restaurant_id=int(r_val))
                 else:
                     queryset = queryset.filter(restaurant__slug=r_val)
+            elif not branch_id and not include_inactive:
+                # Default HQ Orders feed hides inactive/sandbox brands (e.g. playreview_sandbox)
+                queryset = queryset.filter(restaurant__is_active=True)
             if branch_id:
                 b_val = str(branch_id).strip()
                 if b_val.isascii() and b_val.isdigit():

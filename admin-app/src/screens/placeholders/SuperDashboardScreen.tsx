@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -12,6 +12,7 @@ import {
   Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { COLORS, SPACING, RADIUS, TYPOGRAPHY } from '../../theme';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { fetchAnalyticsThunk } from '../../store/analyticsSlice';
@@ -34,23 +35,32 @@ export const SuperDashboardScreen = ({ navigation }: any) => {
 
   const [reviews, setReviews] = React.useState<CustomerReview[]>([]);
   const [loadingReviews, setLoadingReviews] = React.useState(false);
+  const hasMountedRef = useRef(false);
 
-  const loadReviews = () => {
-    setLoadingReviews(true);
+  const loadReviews = useCallback((silent: boolean = false) => {
+    if (!silent) setLoadingReviews(true);
     fetchReviews()
       .then((revs) => setReviews(revs))
-      .catch(() => setReviews([]))
-      .finally(() => setLoadingReviews(false));
-  };
+      .catch(() => {
+        if (!silent) setReviews([]);
+      })
+      .finally(() => {
+        if (!silent) setLoadingReviews(false);
+      });
+  }, []);
 
-  useEffect(() => {
-    dispatch(fetchAnalyticsThunk());
-    loadReviews();
-  }, [dispatch]);
+  useFocusEffect(
+    useCallback(() => {
+      const isInitialMount = !hasMountedRef.current;
+      hasMountedRef.current = true;
+      dispatch(fetchAnalyticsThunk(isInitialMount ? undefined : { isSilent: true }));
+      loadReviews(!isInitialMount);
+    }, [dispatch, loadReviews])
+  );
 
   const handleRefresh = () => {
     dispatch(fetchAnalyticsThunk({ isRefresh: true }));
-    loadReviews();
+    loadReviews(false);
   };
 
   const summary = data?.summary;

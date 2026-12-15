@@ -767,7 +767,7 @@ export const ManagerManagementScreen = () => {
               <View style={styles.passwordInputWrap}>
                 <TextInput
                   style={styles.passwordInputField}
-                  placeholder="Leave blank to auto-generate (or min 8 chars)"
+                  placeholder="Auto-generate, or 8+ chars"
                   placeholderTextColor={COLORS.superAdmin.muted}
                   value={customPassword}
                   onChangeText={setCustomPassword}

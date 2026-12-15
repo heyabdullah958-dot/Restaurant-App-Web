@@ -53,7 +53,11 @@ class AdminCustomerListView(generics.ListAPIView):
 
     def get_queryset(self):
         from django.db.models import Q
-        qs = User.objects.filter(is_staff=False)
+        qs = User.objects.filter(is_staff=False).annotate(
+            delivered_orders_count=Count('orders', filter=Q(orders__status='delivered')),
+            delivered_total_spent=Sum('orders__total', filter=Q(orders__status='delivered')),
+            all_orders_count=Count('orders')
+        )
         search = self.request.query_params.get('search', '').strip()
         if search:
             qs = qs.filter(
@@ -61,29 +65,50 @@ class AdminCustomerListView(generics.ListAPIView):
                 Q(email__icontains=search) |
                 Q(phone__icontains=search)
             )
-        return qs.order_by('-date_joined')
+        return qs
 
     def list(self, request, *args, **kwargs):
-        from django.db.models import Q, Sum, Count
-        page_size = min(int(request.query_params.get('page_size', 50)), 200)
-        page = max(int(request.query_params.get('page', 1)), 1)
+        from django.db.models import Q
+        try:
+            page_size = min(max(int(request.query_params.get('page_size', 50)), 1), 200)
+        except (ValueError, TypeError):
+            page_size = 50
+        try:
+            page = max(int(request.query_params.get('page', 1)), 1)
+        except (ValueError, TypeError):
+            page = 1
         offset = (page - 1) * page_size
-        
-        queryset = self.get_queryset().annotate(
-            delivered_orders_count=Count('orders', filter=Q(orders__status='delivered')),
-            delivered_total_spent=Sum('orders__total', filter=Q(orders__status='delivered')),
-            all_orders_count=Count('orders')
-        )
-        
+
+        base_qs = self.get_queryset()
+        counts = {
+            'active': base_qs.filter(Q(is_guest=False) | Q(all_orders_count__gt=0)).count(),
+            'guests_zero': base_qs.filter(is_guest=True, all_orders_count=0).count(),
+            'registered': base_qs.filter(is_guest=False).count(),
+            'all': base_qs.count(),
+        }
+
+        customer_type = (request.query_params.get('customer_type') or 'all').strip().lower()
+        if customer_type == 'registered':
+            queryset = base_qs.filter(is_guest=False)
+        elif customer_type == 'active':
+            queryset = base_qs.filter(Q(is_guest=False) | Q(all_orders_count__gt=0))
+        elif customer_type == 'guests_zero':
+            queryset = base_qs.filter(is_guest=True, all_orders_count=0)
+        else:
+            queryset = base_qs
+
+        # Registered users always appear at the top, followed by ordering volume & newest signups
+        queryset = queryset.order_by('is_guest', '-all_orders_count', '-date_joined')
+
         total = queryset.count()
         users_page = queryset[offset:offset + page_size]
-        
+
         results = []
         for user in users_page:
             delivered_cnt = getattr(user, 'delivered_orders_count', 0)
             all_cnt = getattr(user, 'all_orders_count', 0)
             spent = getattr(user, 'delivered_total_spent', 0) or 0.0
-            
+
             results.append({
                 'id': user.id,
                 'username': user.username,
@@ -98,12 +123,13 @@ class AdminCustomerListView(generics.ListAPIView):
                 'total_orders': all_cnt,
                 'total_spent': float(spent),
             })
-        
+
         return Response({
             'count': total,
             'page': page,
             'page_size': page_size,
             'total_pages': (total + page_size - 1) // page_size,
+            'counts': counts,
             'results': results,
         })
 

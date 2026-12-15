@@ -1,16 +1,20 @@
 import { createSlice, createAsyncThunk, PayloadAction } from '@reduxjs/toolkit';
 import {
-  fetchCustomers,
+  fetchCustomersDirectory,
   fetchCustomerDetail,
   adjustCustomerLoyalty,
   CustomerProfile,
   CustomerDetail,
+  CustomerDirectoryCounts,
+  CustomerTypeFilter,
   sanitizeErrorMessage,
 } from '../services/api';
 import { logoutStaffThunk, setSessionExpired } from './authSlice';
 
 export interface CustomerState {
   customers: CustomerProfile[];
+  counts: CustomerDirectoryCounts;
+  customerType: CustomerTypeFilter;
   selectedCustomerDetail: CustomerDetail | null;
   isLoading: boolean;
   isRefreshing: boolean;
@@ -23,6 +27,8 @@ export interface CustomerState {
 
 const initialState: CustomerState = {
   customers: [],
+  counts: { active: 0, guests_zero: 0, registered: 0, all: 0 },
+  customerType: 'active',
   selectedCustomerDetail: null,
   isLoading: false,
   isRefreshing: false,
@@ -36,12 +42,13 @@ const initialState: CustomerState = {
 export const fetchCustomersThunk = createAsyncThunk(
   'customer/fetchCustomers',
   async (
-    params: { search?: string; isRefresh?: boolean } | undefined,
-    { rejectWithValue }
+    params: { search?: string; customerType?: CustomerTypeFilter; isRefresh?: boolean } | undefined,
+    { getState, rejectWithValue }
   ) => {
     try {
-      const customers = await fetchCustomers(params?.search);
-      return customers;
+      const state = getState() as { customer: CustomerState };
+      const resolvedType = params?.customerType ?? state.customer.customerType ?? 'active';
+      return await fetchCustomersDirectory(params?.search, resolvedType);
     } catch (err: any) {
       return rejectWithValue(sanitizeErrorMessage(err));
     }
@@ -85,6 +92,9 @@ const customerSlice = createSlice({
     setCustomerSearchQuery: (state, action: PayloadAction<string>) => {
       state.searchQuery = action.payload;
     },
+    setCustomerTypeFilter: (state, action: PayloadAction<CustomerTypeFilter>) => {
+      state.customerType = action.payload;
+    },
     clearCustomerError: (state) => {
       state.error = null;
       state.detailError = null;
@@ -100,17 +110,20 @@ const customerSlice = createSlice({
     builder.addCase(fetchCustomersThunk.pending, (state, action) => {
       if (action.meta.arg?.isRefresh) {
         state.isRefreshing = true;
-      } else if (state.customers.length === 0) {
+      } else {
         state.isLoading = true;
       }
       state.error = null;
     });
     builder.addCase(
       fetchCustomersThunk.fulfilled,
-      (state, action: PayloadAction<CustomerProfile[]>) => {
+      (state, action: PayloadAction<{ results: CustomerProfile[]; counts?: CustomerDirectoryCounts }>) => {
         state.isLoading = false;
         state.isRefreshing = false;
-        state.customers = action.payload;
+        state.customers = action.payload.results;
+        if (action.payload.counts) {
+          state.counts = action.payload.counts;
+        }
         state.error = null;
       }
     );
@@ -170,6 +183,7 @@ const customerSlice = createSlice({
 
 export const {
   setCustomerSearchQuery,
+  setCustomerTypeFilter,
   clearCustomerError,
   clearSelectedCustomerDetail,
 } = customerSlice.actions;
