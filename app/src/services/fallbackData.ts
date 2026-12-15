@@ -133,12 +133,12 @@ export const FALLBACK_RESTAURANTS: Restaurant[] = [
                             "price": 4999
                         },
                         {
-                            "name": "Without Lobster",
+                            "name": "Seafood Platter (Without Lobster)",
                             "price_modifier": 3501,
                             "price": 8500
                         },
                         {
-                            "name": "With Lobster",
+                            "name": "Seafood Platter (With Lobster)",
                             "price_modifier": 8001,
                             "price": 13000
                         }
@@ -670,8 +670,8 @@ export const FALLBACK_RESTAURANTS: Restaurant[] = [
     name: "Tandoori Stop",
     slug: "tandooristoppk",
     cuisine_type: "Tandoori & Sajji",
-    logo: "https://images.unsplash.com/photo-1585934580916-52b1ca392ac5?w=200&auto=format&fit=crop&q=80",
-    cover_image: "https://images.unsplash.com/photo-1626777552726-4a6b54c97e46?w=800&auto=format&fit=crop&q=80",
+    logo: "https://res.cloudinary.com/qodsfm34/image/upload/v1/restaurants/logos/tandoori_stop_logo_x5zwz7",
+    cover_image: "https://res.cloudinary.com/qodsfm34/image/upload/v1/restaurants/covers/tandoori_stop_cover_jnfd2d",
     description: "Tandoori items, slow-roasted sajji, handi, and naan counters.",
     address: "PIA Road, Hakim Chowk, Johar Town, Lahore",
     city: "Lahore",

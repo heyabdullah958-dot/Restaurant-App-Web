@@ -150,6 +150,7 @@ const MenuItemCard = React.memo(({
   onDecrement: (item: MenuItem, qty: number) => void;
   onSwitchBranch?: (branchId: number) => void;
 }) => {
+  const [itemImgError, setItemImgError] = useState(false);
   let isOutOfStock = false;
   if (selectedBranchId && item.branch_availability_map && item.branch_availability_map[String(selectedBranchId)] !== undefined) {
     isOutOfStock = item.branch_availability_map[String(selectedBranchId)] === false;
@@ -183,8 +184,8 @@ const MenuItemCard = React.memo(({
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <Text style={[styles.itemName, isUnavailable && { color: COLORS.gray }]}>{item.name}</Text>
           {isOutOfStock ? (
-            <View style={{ backgroundColor: '#fee2e2', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 }}>
-              <Text style={{ color: '#dc2626', fontSize: 10, fontWeight: '700' }}>OUT OF STOCK</Text>
+            <View style={{ backgroundColor: '#F1F5F9', borderColor: '#CBD5E1', borderWidth: 1, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6 }}>
+              <Text style={{ color: '#64748B', fontSize: 10, fontWeight: '700' }}>Out of Stock</Text>
             </View>
           ) : isClosed ? (
             <View style={{ backgroundColor: '#f1f5f9', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 }}>
@@ -250,13 +251,14 @@ const MenuItemCard = React.memo(({
             <View style={styles.imageWrapperWithButton}>
               <View style={[
                 styles.menuItemImageContainer,
-                isLogoFallback && { backgroundColor: '#F8F6F0', justifyContent: 'center', alignItems: 'center' }
+                (isLogoFallback || itemImgError) && { backgroundColor: '#F8F6F0', justifyContent: 'center', alignItems: 'center' }
               ]}>
-                {itemImgSource ? (
+                {itemImgSource && !itemImgError ? (
                   <Image 
                     source={itemImgSource} 
                     style={[styles.itemImage, isLogoFallback && { width: '70%', height: '70%', resizeMode: 'contain' }]} 
                     resizeMode={isLogoFallback ? 'contain' : 'cover'}
+                    onError={() => setItemImgError(true)}
                   />
                 ) : (
                   <View style={[styles.itemImagePlaceholder, { backgroundColor: '#F5EBE1' }]}>
@@ -265,14 +267,18 @@ const MenuItemCard = React.memo(({
                 )}
               </View>
 
-              <View style={styles.quantitySelectorContainer}>
+              <View style={[styles.quantitySelectorContainer, isOutOfStock && styles.outOfStockSelectorContainer]}>
                 {isClosed ? (
                   <View style={[styles.addButton, { backgroundColor: '#94a3b8' }]}>
-                    <Text style={[styles.addButtonText, { fontSize: 10.5 }]}>CLOSED</Text>
+                    <Text style={[styles.addButtonText, { fontSize: 10.5 }]} numberOfLines={1}>CLOSED</Text>
                   </View>
                 ) : isOutOfStock ? (
-                  <View style={[styles.addButton, { backgroundColor: '#94a3b8' }]}>
-                    <Text style={[styles.addButtonText, { fontSize: 9.5 }]}>OUT OF STOCK</Text>
+                  <View
+                    style={styles.outOfStockPill}
+                    accessibilityRole="text"
+                    accessibilityLabel="Out of Stock"
+                  >
+                    <Text style={styles.outOfStockPillText} numberOfLines={1}>Out of Stock</Text>
                   </View>
                 ) : quantity > 0 && !hasCustomOptions ? (
                   <View style={styles.quantityRow}>
@@ -375,6 +381,15 @@ export default function RestaurantScreen() {
   );
 
   const [refreshing, setRefreshing] = useState(false);
+  const [coverError, setCoverError] = useState(false);
+  const [logoLoaded, setLogoLoaded] = useState(false);
+  const [logoError, setLogoError] = useState(false);
+
+  useEffect(() => {
+    setCoverError(false);
+    setLogoLoaded(false);
+    setLogoError(false);
+  }, [slug]);
   const [selectedBranchId, setSelectedBranchId] = useState<number | null>(() => {
     const initialRes = cachedRestaurant || liveListRestaurant || FALLBACK_RESTAURANTS.find((r) => r.slug === slug);
     const routeResolved = resolveTargetBranchId(initialRes?.branches, routeBranchId, routeBranchName);
@@ -845,6 +860,20 @@ export default function RestaurantScreen() {
     );
   }
 
+  const rawCoverUrl = restaurant.banner_image || restaurant.cover_image;
+  const optimizedCoverUrl = rawCoverUrl
+    ? optimizeCloudinaryUrl(rawCoverUrl, 800)
+    : rawCoverUrl;
+  const optimizedLogoUrl = restaurant.logo
+    ? optimizeCloudinaryUrl(restaurant.logo, 200)
+    : restaurant.logo;
+  const brandMonogram = (restaurant.name || 'GF')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w: string) => w[0]?.toUpperCase() || '')
+    .join('') || 'GF';
+
   const ListHeaderComponent = (
     <View>
       {!isOpen && (
@@ -856,10 +885,18 @@ export default function RestaurantScreen() {
         </View>
       )}
       <View style={styles.coverContainer}>
-        <Image 
-          source={getImageUrl(restaurant.banner_image || restaurant.cover_image)} 
-          style={styles.coverImage} 
-        />
+        {optimizedCoverUrl && !coverError ? (
+          <Image
+            source={getImageUrl(optimizedCoverUrl)}
+            style={styles.coverImage}
+            resizeMode="cover"
+            onError={() => setCoverError(true)}
+          />
+        ) : (
+          <View style={styles.coverFallback}>
+            <Ionicons name="restaurant-outline" size={44} color="#CBD5E1" />
+          </View>
+        )}
         <View style={styles.coverOverlay} />
 
         <View style={styles.headerButtonsRow}>
@@ -888,7 +925,21 @@ export default function RestaurantScreen() {
 
       <View style={styles.infoCard}>
         <View style={styles.logoContainer}>
-          <Image source={getImageUrl(restaurant.logo)} style={styles.logoImage} />
+          {(!logoLoaded || logoError || !optimizedLogoUrl) && (
+            <View style={styles.logoFallbackOverlay} pointerEvents="none">
+              <Text style={styles.logoMonogramText}>{brandMonogram}</Text>
+            </View>
+          )}
+          {optimizedLogoUrl && !logoError ? (
+            <Image
+              source={getImageUrl(optimizedLogoUrl)}
+              style={styles.logoImage}
+              resizeMode="contain"
+              onLoad={() => setLogoLoaded(true)}
+              onLoadEnd={() => setLogoLoaded(true)}
+              onError={() => setLogoError(true)}
+            />
+          ) : null}
         </View>
         
         <Text style={styles.restaurantName}>{restaurant.name}</Text>
@@ -933,25 +984,31 @@ export default function RestaurantScreen() {
 
         <View style={styles.specsContainer}>
           <View style={styles.specItem}>
-            <Ionicons name="star" size={16} color={COLORS.warning} />
-            <Text style={styles.specValue}>{Number(restaurant.rating).toFixed(1)}</Text>
-            <Text style={styles.specLabel}>({restaurant.total_reviews}+ reviews)</Text>
+            <Ionicons name="star" size={16} color={COLORS.warning} style={styles.specIcon} />
+            <Text style={styles.specValue} numberOfLines={1}>
+              {Number(restaurant.total_reviews) > 0 && Number(restaurant.rating) > 0
+                ? Number(restaurant.rating).toFixed(1)
+                : 'New'}
+            </Text>
+            <Text style={styles.specLabel} numberOfLines={1}>
+              {Number(restaurant.total_reviews) > 0 ? `(${restaurant.total_reviews}+ reviews)` : 'No reviews'}
+            </Text>
           </View>
           <View style={styles.specDivider} />
           <View style={styles.specItem}>
-            <Ionicons name="time" size={16} color={COLORS.primary} />
-            <Text style={styles.specValue}>
+            <Ionicons name="time" size={16} color={COLORS.primary} style={styles.specIcon} />
+            <Text style={styles.specValue} numberOfLines={1}>
               {restaurant.delivery_time_min}-{restaurant.delivery_time_max}
             </Text>
-            <Text style={styles.specLabel}>mins</Text>
+            <Text style={styles.specLabel} numberOfLines={1}>mins</Text>
           </View>
           <View style={styles.specDivider} />
           <View style={styles.specItem}>
-            <Ionicons name="bicycle" size={16} color={COLORS.success} />
-            <Text style={styles.specValue}>
+            <Ionicons name="bicycle" size={16} color={COLORS.success} style={styles.specIcon} />
+            <Text style={styles.specValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
               {Number(restaurant.delivery_fee) === 0 ? 'Free' : `Rs. ${Number(restaurant.delivery_fee)}`}
             </Text>
-            <Text style={styles.specLabel}>delivery</Text>
+            <Text style={styles.specLabel} numberOfLines={1}>delivery</Text>
           </View>
         </View>
 
@@ -1367,11 +1424,18 @@ const styles = StyleSheet.create({
     height: 260,
     width: '100%',
     position: 'relative',
-    backgroundColor: '#F5EBE1',
+    backgroundColor: '#1E293B',
   },
   coverImage: {
     width: '100%',
     height: '100%',
+  },
+  coverFallback: {
+    width: '100%',
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F1F5F9',
   },
   coverOverlay: {
     ...StyleSheet.absoluteFill,
@@ -1416,13 +1480,30 @@ const styles = StyleSheet.create({
     borderWidth: 4,
     borderColor: COLORS.white,
     marginTop: -38,
-    backgroundColor: '#F5EBE1',
+    backgroundColor: COLORS.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 3,
     overflow: 'hidden',
+    position: 'relative',
     ...SHADOWS.medium,
+  },
+  logoFallbackOverlay: {
+    ...StyleSheet.absoluteFill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F8FAFC',
+  },
+  logoMonogramText: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: COLORS.primary,
+    letterSpacing: 0.5,
   },
   logoImage: {
     width: '100%',
     height: '100%',
+    borderRadius: 35,
   },
   restaurantName: {
     ...FONTS.title,
@@ -1457,17 +1538,26 @@ const styles = StyleSheet.create({
   },
   specItem: {
     alignItems: 'center',
+    justifyContent: 'center',
     flex: 1,
+    paddingHorizontal: 6,
+    minWidth: 0,
+  },
+  specIcon: {
+    marginBottom: 4,
   },
   specValue: {
     ...FONTS.body,
     fontWeight: 'bold',
     color: COLORS.dark,
-    marginTop: 2,
+    lineHeight: 19,
+    textAlign: 'center',
   },
   specLabel: {
     fontSize: 10,
     color: COLORS.gray,
+    marginTop: 2,
+    textAlign: 'center',
   },
   specDivider: {
     width: 1,
@@ -1637,6 +1727,28 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     zIndex: 10,
     elevation: 5,
+  },
+  outOfStockSelectorContainer: {
+    width: 'auto',
+    minWidth: 92,
+    paddingHorizontal: 2,
+  },
+  outOfStockPill: {
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: '100%',
+    paddingHorizontal: 10,
+  },
+  outOfStockPillText: {
+    color: '#64748B',
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.1,
   },
   addButton: {
     backgroundColor: COLORS.primary,

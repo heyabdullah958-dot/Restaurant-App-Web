@@ -25,6 +25,7 @@ import { useSelector, useDispatch } from 'react-redux';
 import { RootState, AppDispatch } from '../store';
 import { StatusBar } from 'expo-status-bar';
 import { getImageUrl, FALLBACK_RESTAURANTS } from '../services/fallbackData';
+import { optimizeCloudinaryUrl } from '../services/mediaAssetService';
 import { RestaurantCardSkeleton } from '../components/SkeletonLoader';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
@@ -499,10 +500,7 @@ const CategoryChip = React.memo(({ item, isSelected, onSelect }: { item: typeof 
 // Memoized Restaurant Card Component with Dine-In Badges
 const optimizeCloudinaryCover = (uri?: string | null) => {
   if (!uri || typeof uri !== 'string') return undefined;
-  if (uri.includes('res.cloudinary.com') && uri.includes('/image/upload/') && !uri.includes('f_jpg')) {
-    return uri.replace('/image/upload/', '/image/upload/f_jpg,q_auto:good,w_800/');
-  }
-  return uri;
+  return optimizeCloudinaryUrl(uri, 800);
 };
 
 const RestaurantCard = React.memo(({ brand, fulfillmentMode, onPress }: { brand: any, fulfillmentMode: string, onPress: (slug: string) => void }) => {
@@ -570,7 +568,11 @@ const RestaurantCard = React.memo(({ brand, fulfillmentMode, onPress }: { brand:
           )}
           <View style={styles.ratingBadge}>
             <Ionicons name="star" size={14} color="#FFC107" />
-            <Text style={styles.ratingText}>{Number(brand.rating || 4.5).toFixed(1)}</Text>
+            <Text style={styles.ratingText}>
+              {Number(brand.total_reviews) > 0 && Number(brand.rating) > 0
+                ? Number(brand.rating).toFixed(1)
+                : 'New'}
+            </Text>
           </View>
         </View>
       </LinearGradient>
@@ -808,15 +810,16 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
   // Phase 15 & 17: Background Asset Prefetching for 0ms Instant Cover, Logo & Dish Thumbnail Renders
   React.useEffect(() => {
     const assetsToPrefetch = [
-      // 4 Active Brand Covers
-      'https://res.cloudinary.com/qodsfm34/image/upload/f_jpg,q_auto:good,w_800/foodsphere/dineatblue/blue_seafood_platter.png',
-      'https://res.cloudinary.com/qodsfm34/image/upload/f_jpg,q_auto:good,w_800/menu_items/jushh_banner_collage.jpg',
-      'https://res.cloudinary.com/qodsfm34/image/upload/f_jpg,q_auto:good,w_800/v1/restaurants/covers/tandoori_stop_cover_jnfd2d',
-      'https://res.cloudinary.com/qodsfm34/image/upload/f_jpg,q_auto:good,w_800/foodsphere/getafomo/cover.png',
-      // 4 Active Brand Logos
+      // 4 Active Brand Covers / Banners matching RestaurantScreen optimizeCloudinaryUrl(..., 800)
+      'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/foodsphere/dineatblue/blue_seafood_platter.png',
+      'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/v1/menu_items/jushh_banner_collage.jpg',
+      'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/v1/restaurants/banners/tandoori_stop_banner_fwhufe',
+      'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/v1/restaurants/covers/tandoori_stop_cover_jnfd2d',
+      'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_800/foodsphere/getafomo/cover.png',
+      // 4 Active Brand Logos matching exact live DB paths with w_200
       'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_200/foodsphere/dineatblue/logo.png',
-      'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_200/foodsphere/jushhpk/logo.jpg',
-      'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_200/foodsphere/tandooristop/logo.png',
+      'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_200/v1/menu_items/jushh_logo.jpg',
+      'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_200/v1/restaurants/logos/tandoori_stop_logo_x5zwz7',
       'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_200/foodsphere/getafomo/logo.png',
       // Top Signature Dishes for Instant Storefront Render (Phase 17)
       'https://res.cloudinary.com/qodsfm34/image/upload/f_auto,q_auto,w_240/foodsphere/dineatblue/blue_seafood_platter.png',

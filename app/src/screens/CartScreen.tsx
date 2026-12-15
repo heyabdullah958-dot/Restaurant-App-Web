@@ -237,12 +237,17 @@ export default function CartScreen() {
   };
 
   const promoDiscount = appliedPromo ? appliedPromo.discount : 0;
-  const isPickup = cart.fulfillmentMode === 'TAKEAWAY' || (cart.fulfillmentMode as string) === 'PICKUP' || cart.fulfillmentMode === 'DINE_IN';
+  const isDineIn = cart.fulfillmentMode === 'DINE_IN';
+  const isTakeaway = cart.fulfillmentMode === 'TAKEAWAY' || (cart.fulfillmentMode as string) === 'PICKUP';
+  const isPickup = isTakeaway || isDineIn;
   const deliveryFee = isPickup ? 0 : (activeRestaurant ? Number(activeRestaurant.delivery_fee) : 0);
   const availablePoints = (user && !user.is_guest) ? (user.loyalty_points || 0) : 0;
   const remainingSubtotal = Math.max(0, cart.totalAmount - promoDiscount);
   const actualLoyaltyDiscount = cart.useLoyaltyPoints ? Math.min(availablePoints, remainingSubtotal) : 0;
   const grandTotal = Math.max(0, cart.totalAmount - promoDiscount - actualLoyaltyDiscount + deliveryFee);
+  // Matches backend OrderItem eligible_subtotal // loyalty_points_ratio (excludes deliveryFee)
+  const loyaltyRatio = Number((activeRestaurant as any)?.loyalty_points_ratio) || 100;
+  const loyaltyPointsEarned = Math.floor(Math.max(0, cart.totalAmount) / loyaltyRatio);
 
   const handleToggleLoyalty = () => {
     if (!cart.useLoyaltyPoints) {
@@ -357,42 +362,86 @@ export default function CartScreen() {
             onPress={() => dispatch(setFulfillmentMode('DELIVERY'))}
             activeOpacity={0.8}
           >
-            <Ionicons
-              name="bicycle"
-              size={15}
-              color={cart.fulfillmentMode === 'DELIVERY' ? '#FFFFFF' : COLORS.gray}
-            />
+            <View style={styles.kfcCartBtnRow}>
+              <Ionicons
+                name="bicycle"
+                size={14}
+                color={cart.fulfillmentMode === 'DELIVERY' ? '#FFFFFF' : COLORS.gray}
+              />
+              <Text
+                style={[
+                  styles.kfcCartToggleText,
+                  cart.fulfillmentMode === 'DELIVERY' && styles.kfcCartToggleTextActive,
+                ]}
+                numberOfLines={1}
+              >
+                Delivery
+              </Text>
+            </View>
             <Text
               style={[
-                styles.kfcCartToggleText,
-                cart.fulfillmentMode === 'DELIVERY' && styles.kfcCartToggleTextActive,
+                styles.kfcCartSubLabel,
+                cart.fulfillmentMode === 'DELIVERY' && styles.kfcCartSubLabelActive,
               ]}
+              numberOfLines={1}
             >
-              Delivery ({activeRestaurant ? `Rs. ${Number(activeRestaurant.delivery_fee)}` : 'Rs. 150'})
+              {activeRestaurant ? `Rs. ${Number(activeRestaurant.delivery_fee)}` : 'Rs. 150'}
             </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={[
               styles.kfcCartToggleBtn,
-              (cart.fulfillmentMode === 'TAKEAWAY' || (cart.fulfillmentMode as string) === 'PICKUP') && styles.kfcCartToggleBtnActive,
+              isTakeaway && styles.kfcCartToggleBtnActive,
             ]}
             onPress={() => dispatch(setFulfillmentMode('TAKEAWAY'))}
             activeOpacity={0.8}
           >
-            <Ionicons
-              name="bag-handle"
-              size={15}
-              color={(cart.fulfillmentMode === 'TAKEAWAY' || (cart.fulfillmentMode as string) === 'PICKUP') ? '#FFFFFF' : COLORS.gray}
-            />
-            <Text
-              style={[
-                styles.kfcCartToggleText,
-                (cart.fulfillmentMode === 'TAKEAWAY' || (cart.fulfillmentMode as string) === 'PICKUP') && styles.kfcCartToggleTextActive,
-              ]}
-            >
-              Pickup
-            </Text>
+            <View style={styles.kfcCartBtnRow}>
+              <Ionicons
+                name="bag-handle"
+                size={14}
+                color={isTakeaway ? '#FFFFFF' : COLORS.gray}
+              />
+              <Text
+                style={[
+                  styles.kfcCartToggleText,
+                  isTakeaway && styles.kfcCartToggleTextActive,
+                ]}
+                numberOfLines={1}
+              >
+                Pickup
+              </Text>
+            </View>
+            <View style={styles.kfcCartFreeBadge}>
+              <Text style={styles.kfcCartFreeBadgeText}>FREE</Text>
+            </View>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.kfcCartToggleBtn,
+              isDineIn && styles.kfcCartToggleBtnActive,
+            ]}
+            onPress={() => dispatch(setFulfillmentMode('DINE_IN'))}
+            activeOpacity={0.8}
+          >
+            <View style={styles.kfcCartBtnRow}>
+              <Ionicons
+                name="restaurant"
+                size={14}
+                color={isDineIn ? '#FFFFFF' : COLORS.gray}
+              />
+              <Text
+                style={[
+                  styles.kfcCartToggleText,
+                  isDineIn && styles.kfcCartToggleTextActive,
+                ]}
+                numberOfLines={1}
+              >
+                Dine-In
+              </Text>
+            </View>
             <View style={styles.kfcCartFreeBadge}>
               <Text style={styles.kfcCartFreeBadgeText}>FREE</Text>
             </View>
@@ -562,7 +611,7 @@ export default function CartScreen() {
           </View>
           <View style={styles.billRow}>
             <Text style={styles.billLabel}>
-              {isPickup ? 'Pickup / Service Fee' : 'Delivery Fee'}
+              {isDineIn ? 'Dine-In / Service Fee' : isTakeaway ? 'Pickup / Service Fee' : 'Delivery Fee'}
             </Text>
             <Text style={styles.billValue}>
               {isPickup || (activeRestaurant && Number(activeRestaurant.delivery_fee) === 0)
@@ -600,9 +649,9 @@ export default function CartScreen() {
             <Text style={styles.loyaltyHintText}>
               You'll earn{' '}
               <Text style={{ fontWeight: 'bold' }}>
-                {Math.floor(grandTotal / 100)}
+                {loyaltyPointsEarned}
               </Text>{' '}
-              loyalty points on this order!
+              loyalty points once this order is delivered!
             </Text>
           </View>
         </View>
@@ -1126,12 +1175,27 @@ const styles = StyleSheet.create({
   },
   kfcCartToggleBtn: {
     flex: 1,
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+    borderRadius: 16,
+    gap: 3,
+  },
+  kfcCartBtnRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 9,
-    borderRadius: 16,
-    gap: 6,
+    gap: 5,
+  },
+  kfcCartSubLabel: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: COLORS.gray,
+  },
+  kfcCartSubLabelActive: {
+    color: 'rgba(255, 255, 255, 0.92)',
   },
   kfcCartToggleBtnActive: {
     backgroundColor: COLORS.primary,

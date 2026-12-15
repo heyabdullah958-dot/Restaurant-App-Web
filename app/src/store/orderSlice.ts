@@ -228,7 +228,10 @@ export const fetchMyOrders = createAsyncThunk(
   'order/fetchMyOrders',
   async (_, { rejectWithValue }) => {
     try {
-      const response = await api.get('/orders/my-orders/');
+      const response = await api.get('/orders/my-orders/', {
+        params: { _t: Date.now() },
+        headers: { 'Cache-Control': 'no-cache, no-store' },
+      });
       return response.data || response;
     } catch (error: any) {
       const errorData = error.response?.data;

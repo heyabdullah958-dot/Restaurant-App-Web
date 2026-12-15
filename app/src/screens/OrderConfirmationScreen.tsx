@@ -19,12 +19,20 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, SPACING, SHADOWS, FONTS } from '../theme';
 
-const OrderSteps = ({ isPickup }: { isPickup: boolean }) => {
+const OrderSteps = ({ isPickup, isDineIn }: { isPickup: boolean; isDineIn?: boolean }) => {
   const steps = [
     { icon: 'checkmark-circle', label: 'Order Placed', done: true },
     { icon: 'restaurant', label: 'Preparing', done: false },
-    { icon: isPickup ? 'storefront' : 'bicycle', label: isPickup ? 'Ready for Pickup' : 'Out for Delivery', done: false },
-    { icon: isPickup ? 'bag-check' : 'home', label: isPickup ? 'Picked Up' : 'Delivered', done: false },
+    {
+      icon: isDineIn ? 'restaurant' : isPickup ? 'storefront' : 'bicycle',
+      label: isDineIn ? 'Ready at Kitchen' : isPickup ? 'Ready for Pickup' : 'Out for Delivery',
+      done: false,
+    },
+    {
+      icon: isDineIn ? 'checkmark-done' : isPickup ? 'bag-check' : 'home',
+      label: isDineIn ? 'Served' : isPickup ? 'Picked Up' : 'Delivered',
+      done: false,
+    },
   ];
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', marginVertical: 16, paddingHorizontal: 12 }}>
@@ -84,6 +92,7 @@ export default function OrderConfirmationScreen() {
     trackingToken,
   } = route.params || {};
   const isPickup = orderType === 'PICKUP' || orderType === 'TAKEAWAY';
+  const isDineIn = orderType === 'DINE_IN';
   const formattedOrderId = displayOrderId || (orderId ? (String(orderId).startsWith('#') ? String(orderId) : `#${orderId}`) : 'N/A');
 
   // Animation values
@@ -207,10 +216,12 @@ export default function OrderConfirmationScreen() {
 
         {/* Animated Content */}
         <Animated.View style={[styles.textContainer, { opacity: contentOpacity, width: '100%' }]}>
-          <OrderSteps isPickup={isPickup} />
+          <OrderSteps isPickup={isPickup} isDineIn={isDineIn} />
           <Text style={styles.successTitle}>Order Placed!</Text>
           <Text style={styles.successSubtitle}>
-            {isPickup
+            {isDineIn
+              ? 'Your dine-in order has been sent to the branch kitchen.'
+              : isPickup
               ? 'Your pickup order has been sent to the branch.'
               : 'Your order has been sent to the restaurant.'}
           </Text>
@@ -245,10 +256,10 @@ export default function OrderConfirmationScreen() {
                   <Ionicons name="location" size={16} color={COLORS.primary} />
                   <View style={{ flex: 1 }}>
                     <Text style={styles.etaText}>
-                      {isPickup ? 'Pickup Branch: ' : 'Assigned Branch: '}
+                      {isDineIn ? 'Dine-In Branch: ' : isPickup ? 'Pickup Branch: ' : 'Assigned Branch: '}
                       <Text style={{ fontWeight: 'bold', color: COLORS.primary }}>{branchName}</Text>
                     </Text>
-                    {isPickup && branchAddress ? (
+                    {(isPickup || isDineIn) && branchAddress ? (
                       <Text style={{ fontSize: 12, color: COLORS.gray, marginTop: 2 }}>{branchAddress}</Text>
                     ) : null}
                   </View>
@@ -264,9 +275,9 @@ export default function OrderConfirmationScreen() {
                 <Ionicons name="gift" size={24} color={COLORS.secondary} />
               </View>
               <View style={styles.rewardsTextContainer}>
-                <Text style={styles.rewardsTitle}>Loyalty Points Earned!</Text>
+                <Text style={styles.rewardsTitle}>Pending Loyalty Points</Text>
                 <Text style={styles.rewardsDescription}>
-                  You earned <Text style={styles.rewardsHighlight}>{loyaltyPointsEarned} points</Text> on this order. Use them for discounts next time!
+                  You'll earn <Text style={styles.rewardsHighlight}>{loyaltyPointsEarned} points</Text> once this order is delivered/completed.
                 </Text>
               </View>
             </View>

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Platform } from 'react-native';
+import { Platform, AppState, AppStateStatus } from 'react-native';
 import {
   View,
   Text,
@@ -166,7 +166,7 @@ export default function OrdersScreen() {
     return ordersArray.filter((o: any) => o !== null && o !== undefined);
   }, [myOrders, guestOrders, isAuthenticated, user, orderFilter]);
 
-  // Fetch orders on tab focus: poll only for authenticated users; guests check storage once without blocking
+  // Fetch orders on tab focus and foreground resume: poll only for authenticated users; guests check storage
   useFocusEffect(
     React.useCallback(() => {
       const isUserGuest = !isAuthenticated || !user || user.is_guest;
@@ -177,7 +177,16 @@ export default function OrdersScreen() {
           dispatch(fetchMyOrders());
         }, 5000);
 
-        return () => clearInterval(interval);
+        const appStateSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+          if (nextState === 'active') {
+            dispatch(fetchMyOrders());
+          }
+        });
+
+        return () => {
+          clearInterval(interval);
+          appStateSub.remove();
+        };
       } else {
         fetchGuestOrdersFromStorage();
       }
@@ -439,6 +448,7 @@ export default function OrdersScreen() {
               orderId: item.id,
               displayOrderId: item.display_order_id || String(item.id),
               trackingToken: item.tracking_token,
+              initialOrder: item,
             })}
           >
             <Ionicons name="information-circle-outline" size={18} color={COLORS.dark} />
@@ -452,6 +462,7 @@ export default function OrdersScreen() {
                 orderId: item.id,
                 displayOrderId: item.display_order_id || String(item.id),
                 trackingToken: item.tracking_token,
+                initialOrder: item,
               })}
             >
               <Ionicons name={isPickup ? 'bag-check-outline' : 'bicycle-outline'} size={18} color={COLORS.primary} />
@@ -471,6 +482,7 @@ export default function OrdersScreen() {
                 orderId: item.id,
                 displayOrderId: item.display_order_id || String(item.id),
                 trackingToken: item.tracking_token,
+                initialOrder: item,
               })}
             >
               <Ionicons name="star" size={16} color="#d97706" />

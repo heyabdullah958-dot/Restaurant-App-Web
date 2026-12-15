@@ -21,12 +21,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RootState, AppDispatch } from '../store';
 import { placeOrder, confirmCODPayment } from '../store/orderSlice';
-import { clearCart, applyPromo, removePromo, clearPromoNotice, setUseLoyaltyPoints, setFulfillmentMode } from '../store/cartSlice';
+import { clearCart, applyPromo, removePromo, clearPromoNotice, setUseLoyaltyPoints, setFulfillmentMode, setTableNumber } from '../store/cartSlice';
 import { guestLogin, updateUserProfile, fetchUserProfile } from '../store/userSlice';
 import { COLORS, SPACING, SHADOWS, FONTS } from '../theme';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import CustomAlertModal from '../components/CustomAlertModal';
 import api, { safeSetItem } from '../services/api';
+import { validatePakistaniPhone, validateDeliveryAddress } from '../utils/validation';
 
 const DATE_OPTIONS = ['Today', 'Tomorrow', 'Day After'];
 const TIME_OPTIONS = [
@@ -109,6 +110,7 @@ export default function CheckoutScreen() {
   const isSubmittingRef = useRef(false);
   const [submittedSnapshot, setSubmittedSnapshot] = useState<{ total: number; loyaltyDiscount: number } | null>(null);
   const [isDetectingLocation, setIsDetectingLocation] = useState(false);
+  const [formErrors, setFormErrors] = useState<{ phone?: string; address?: string }>({});
 
   // Custom Alert State
   const [alertConfig, setAlertConfig] = useState<{
@@ -474,17 +476,24 @@ export default function CheckoutScreen() {
   const totalDiscount = promoDiscount + loyaltyDiscount;
   const finalTotal = Math.max(0, subtotal + deliveryFee - totalDiscount);
 
-  // Potential loyalty points earned (1 point per 100 Rs spent)
-  const loyaltyPointsEarned = Math.floor(finalTotal / 100);
+  // Potential loyalty points earned (matches backend OrderItem eligible_subtotal // ratio, excludes deliveryFee)
+  const loyaltyRatio = Number((restaurant as any)?.loyalty_points_ratio) || 100;
+  const loyaltyPointsEarned = Math.floor(Math.max(0, subtotal) / loyaltyRatio);
 
   const handlePlaceOrder = async () => {
     if (isSubmittingRef.current) return;
+    setFormErrors({});
+
     // 1. Validation checks
-    const effectivePhone = guestPhone ? guestPhone.trim() : (user?.phone || '');
-    if (!effectivePhone) {
-      showAlert('Phone Number Required', 'Please provide a contact phone number so our team can reach you.');
+    const rawPhone = (guestPhone ? guestPhone : (user?.phone || '')).trim();
+    const phoneCheck = validatePakistaniPhone(rawPhone);
+    if (!phoneCheck.isValid) {
+      const msg = phoneCheck.error || 'Please provide a valid 11-digit Pakistani mobile number (03XXXXXXXXX or +923XXXXXXXXX).';
+      setFormErrors((prev) => ({ ...prev, phone: msg }));
+      showAlert('Invalid Phone Number', msg);
       return;
     }
+    const effectivePhone = phoneCheck.normalized;
 
     const effectiveName = guestName ? guestName.trim() : (user?.name || user?.username || 'Guest Customer');
     if (isGuestMode && !effectiveName) {
@@ -492,9 +501,16 @@ export default function CheckoutScreen() {
       return;
     }
 
-    if (fulfillmentMode === 'DELIVERY' && !address.trim()) {
-      showAlert('Delivery Address Required', 'Please provide a valid delivery address.');
-      return;
+    let validatedAddress = address.trim();
+    if (fulfillmentMode === 'DELIVERY') {
+      const addrCheck = validateDeliveryAddress(address);
+      if (!addrCheck.isValid) {
+        const msg = addrCheck.error || 'Please provide a valid delivery address (minimum 10 characters and at least 2 words).';
+        setFormErrors((prev) => ({ ...prev, address: msg }));
+        showAlert('Invalid Delivery Address', msg);
+        return;
+      }
+      validatedAddress = addrCheck.cleaned;
     }
 
     if (!selectedBranchId) {
@@ -613,7 +629,7 @@ export default function CheckoutScreen() {
         : schedulePrefix;
     }
 
-    let finalAddress = address.trim();
+    let finalAddress = validatedAddress;
     if (fulfillmentMode === 'DINE_IN') {
       const tbl = tableNumberInput.trim() || 'N/A';
       finalAddress = finalAddress || `Dine-In (Table #${tbl}) - ${selectedBranch?.name || 'In-House'}`;
@@ -701,11 +717,14 @@ export default function CheckoutScreen() {
         const branchName = createdOrder.branch_name || createdOrder.branch?.name || selectedBranch?.name;
         const branchAddress = createdOrder.branch_address || selectedBranch?.address;
         const isPickupSubmitted = orderData.order_type === 'PICKUP' || orderData.order_type === 'TAKEAWAY';
+        const isDineInSubmitted = orderData.order_type === 'DINE_IN';
 
         // 5. Cash on Delivery (COD) confirmation
         const codResult = await dispatch(confirmCODPayment(orderId));
         if (confirmCODPayment.fulfilled.match(codResult)) {
-          const confirmMsg = isPickupSubmitted
+          const confirmMsg = isDineInSubmitted
+            ? 'Order placed successfully! Cash at Counter confirmed for dine-in.'
+            : isPickupSubmitted
             ? 'Order placed successfully! Cash at Counter confirmed for pickup.'
             : 'Order placed successfully! Cash on Delivery confirmed.';
           showAlert('Success', confirmMsg, [
@@ -834,33 +853,42 @@ export default function CheckoutScreen() {
           <View style={styles.sectionCard}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, borderBottomWidth: 1, borderBottomColor: COLORS.lightGray, paddingBottom: SPACING.sm }}>
               <Text style={[styles.sectionTitle, { borderBottomWidth: 0, marginBottom: 0, paddingBottom: 0 }]}>
-                {fulfillmentMode === 'DELIVERY' ? 'Delivery Details' : 'Pickup & Contact Details'}
+                {fulfillmentMode === 'DELIVERY'
+                  ? 'Delivery Details'
+                  : fulfillmentMode === 'DINE_IN'
+                  ? 'Dine-In & Table Details'
+                  : 'Pickup & Contact Details'}
               </Text>
             </View>
 
-            {/* KFC-Style Fulfillment Mode Toggle in Checkout */}
+            {/* KFC-Style 3-Mode Fulfillment Toggle in Checkout */}
             <View style={styles.kfcCheckoutToggleWrap}>
               <TouchableOpacity
                 style={[
                   styles.kfcCheckoutToggleBtn,
                   fulfillmentMode === 'DELIVERY' && styles.kfcCheckoutToggleBtnActive,
                 ]}
-                onPress={() => dispatch(setFulfillmentMode('DELIVERY'))}
+                onPress={() => {
+                  dispatch(setFulfillmentMode('DELIVERY'));
+                }}
                 activeOpacity={0.8}
               >
-                <Ionicons
-                  name="bicycle"
-                  size={15}
-                  color={fulfillmentMode === 'DELIVERY' ? '#FFFFFF' : COLORS.gray}
-                />
-                <Text
-                  style={[
-                    styles.kfcCheckoutToggleText,
-                    fulfillmentMode === 'DELIVERY' && styles.kfcCheckoutToggleTextActive,
-                  ]}
-                >
-                  Delivery
-                </Text>
+                <View style={styles.kfcCheckoutBtnRow}>
+                  <Ionicons
+                    name="bicycle"
+                    size={14}
+                    color={fulfillmentMode === 'DELIVERY' ? '#FFFFFF' : COLORS.gray}
+                  />
+                  <Text
+                    style={[
+                      styles.kfcCheckoutToggleText,
+                      fulfillmentMode === 'DELIVERY' && styles.kfcCheckoutToggleTextActive,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    Delivery
+                  </Text>
+                </View>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -868,22 +896,60 @@ export default function CheckoutScreen() {
                   styles.kfcCheckoutToggleBtn,
                   (fulfillmentMode === 'TAKEAWAY' || (fulfillmentMode as string) === 'PICKUP') && styles.kfcCheckoutToggleBtnActive,
                 ]}
-                onPress={() => dispatch(setFulfillmentMode('TAKEAWAY'))}
+                onPress={() => {
+                  dispatch(setFulfillmentMode('TAKEAWAY'));
+                  if (formErrors.address) setFormErrors((prev) => ({ ...prev, address: undefined }));
+                }}
                 activeOpacity={0.8}
               >
-                <Ionicons
-                  name="bag-handle"
-                  size={15}
-                  color={(fulfillmentMode === 'TAKEAWAY' || (fulfillmentMode as string) === 'PICKUP') ? '#FFFFFF' : COLORS.gray}
-                />
-                <Text
-                  style={[
-                    styles.kfcCheckoutToggleText,
-                    (fulfillmentMode === 'TAKEAWAY' || (fulfillmentMode as string) === 'PICKUP') && styles.kfcCheckoutToggleTextActive,
-                  ]}
-                >
-                  Pickup
-                </Text>
+                <View style={styles.kfcCheckoutBtnRow}>
+                  <Ionicons
+                    name="bag-handle"
+                    size={14}
+                    color={(fulfillmentMode === 'TAKEAWAY' || (fulfillmentMode as string) === 'PICKUP') ? '#FFFFFF' : COLORS.gray}
+                  />
+                  <Text
+                    style={[
+                      styles.kfcCheckoutToggleText,
+                      (fulfillmentMode === 'TAKEAWAY' || (fulfillmentMode as string) === 'PICKUP') && styles.kfcCheckoutToggleTextActive,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    Pickup
+                  </Text>
+                </View>
+                <View style={styles.kfcCheckoutFreeBadge}>
+                  <Text style={styles.kfcCheckoutFreeBadgeText}>FREE</Text>
+                </View>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.kfcCheckoutToggleBtn,
+                  fulfillmentMode === 'DINE_IN' && styles.kfcCheckoutToggleBtnActive,
+                ]}
+                onPress={() => {
+                  dispatch(setFulfillmentMode('DINE_IN'));
+                  if (formErrors.address) setFormErrors((prev) => ({ ...prev, address: undefined }));
+                }}
+                activeOpacity={0.8}
+              >
+                <View style={styles.kfcCheckoutBtnRow}>
+                  <Ionicons
+                    name="restaurant"
+                    size={14}
+                    color={fulfillmentMode === 'DINE_IN' ? '#FFFFFF' : COLORS.gray}
+                  />
+                  <Text
+                    style={[
+                      styles.kfcCheckoutToggleText,
+                      fulfillmentMode === 'DINE_IN' && styles.kfcCheckoutToggleTextActive,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    Dine-In
+                  </Text>
+                </View>
                 <View style={styles.kfcCheckoutFreeBadge}>
                   <Text style={styles.kfcCheckoutFreeBadgeText}>FREE</Text>
                 </View>
@@ -901,13 +967,21 @@ export default function CheckoutScreen() {
 
             <Text style={styles.fieldLabel}>Contact Phone (Required)</Text>
             <TextInput
-              style={styles.input}
-              placeholder="Phone Number (e.g. 03001234567)"
+              style={[styles.input, formErrors.phone ? styles.inputError : null]}
+              placeholder="Mobile Number (e.g. 03001234567 or +923001234567)"
               placeholderTextColor={COLORS.gray}
               keyboardType="phone-pad"
               value={guestPhone}
-              onChangeText={setGuestPhone}
+              onChangeText={(text) => {
+                setGuestPhone(text);
+                if (formErrors.phone) {
+                  setFormErrors((prev) => ({ ...prev, phone: undefined }));
+                }
+              }}
             />
+            {formErrors.phone ? (
+              <Text style={styles.inlineErrorText}>{formErrors.phone}</Text>
+            ) : null}
 
             {fulfillmentMode === 'DELIVERY' ? (
               <>
@@ -916,14 +990,27 @@ export default function CheckoutScreen() {
                   <Ionicons name="location-outline" size={20} color={COLORS.primary} style={{ marginTop: 10 }} />
                   <View style={{ flex: 1 }}>
                     <TextInput
-                      style={[styles.input, styles.textArea, { marginLeft: SPACING.sm }]}
+                      style={[
+                        styles.input,
+                        styles.textArea,
+                        { marginLeft: SPACING.sm },
+                        formErrors.address ? styles.inputError : null,
+                      ]}
                       placeholder="Street No., Area, City — e.g. House 5, Block B, Gulberg, Lahore"
                       placeholderTextColor={COLORS.gray}
                       multiline
                       numberOfLines={3}
                       value={address}
-                      onChangeText={setAddress}
+                      onChangeText={(text) => {
+                        setAddress(text);
+                        if (formErrors.address) {
+                          setFormErrors((prev) => ({ ...prev, address: undefined }));
+                        }
+                      }}
                     />
+                    {formErrors.address ? (
+                      <Text style={[styles.inlineErrorText, { marginLeft: SPACING.sm }]}>{formErrors.address}</Text>
+                    ) : null}
                     <Text style={styles.addressHintText}>
                       💡 Include house/building number, street, and nearby landmark for faster delivery.
                     </Text>
@@ -944,6 +1031,31 @@ export default function CheckoutScreen() {
                     </TouchableOpacity>
                   </View>
                 </View>
+              </>
+            ) : fulfillmentMode === 'DINE_IN' ? (
+              <>
+                <View style={[styles.pickupInfoCard, { backgroundColor: '#F5F3FF', borderColor: '#DDD6FE' }]}>
+                  <Ionicons name="restaurant-outline" size={24} color="#7C3AED" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.pickupInfoTitle, { color: '#5B21B6' }]}>
+                      🍽️ Dine-In Selected (Rs. 0 Delivery Fee)
+                    </Text>
+                    <Text style={[styles.pickupInfoSub, { color: '#6D28D9' }]}>
+                      Freshly served at your table! Select your restaurant outlet below and optionally enter your table number.
+                    </Text>
+                  </View>
+                </View>
+                <Text style={styles.fieldLabel}>Table Number (Optional)</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="e.g. Table 4 or Patio 2"
+                  placeholderTextColor={COLORS.gray}
+                  value={tableNumberInput}
+                  onChangeText={(text) => {
+                    setTableNumberInput(text);
+                    dispatch(setTableNumber(text));
+                  }}
+                />
               </>
             ) : (
               <View style={styles.pickupInfoCard}>
@@ -1211,7 +1323,7 @@ export default function CheckoutScreen() {
               <Ionicons name="gift-outline" size={20} color={COLORS.secondary} />
               <Text style={styles.loyaltyAlertText}>
                 You will earn <Text style={{ fontWeight: 'bold' }}>{loyaltyPointsEarned}</Text>{' '}
-                loyalty points from this order!
+                loyalty points once this order is delivered!
               </Text>
             </View>
           </View>
@@ -1398,6 +1510,17 @@ const styles = StyleSheet.create({
     borderColor: COLORS.lightGray,
     marginBottom: SPACING.md,
     color: COLORS.dark,
+  },
+  inputError: {
+    borderColor: COLORS.danger,
+    backgroundColor: '#FEF2F2',
+  },
+  inlineErrorText: {
+    color: COLORS.danger,
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: -SPACING.sm,
+    marginBottom: SPACING.sm,
   },
   textArea: {
     textAlignVertical: 'top',
@@ -1765,12 +1888,19 @@ const styles = StyleSheet.create({
   },
   kfcCheckoutToggleBtn: {
     flex: 1,
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+    borderRadius: 16,
+    gap: 3,
+  },
+  kfcCheckoutBtnRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 9,
-    borderRadius: 16,
-    gap: 6,
+    gap: 4,
   },
   kfcCheckoutToggleBtnActive: {
     backgroundColor: COLORS.primary,

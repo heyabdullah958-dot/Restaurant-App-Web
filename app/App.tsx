@@ -77,6 +77,7 @@ type RootStackParamList = {
     displayOrderId?: string;
     trackingToken?: string;
     openReviewModal?: boolean;
+    initialOrder?: any;
   };
   Rewards: undefined;
   Legal: { uri: string; title?: string };

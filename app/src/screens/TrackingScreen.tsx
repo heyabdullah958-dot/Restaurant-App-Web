@@ -80,10 +80,17 @@ export default function TrackingScreen() {
   
   const initialOrderId = route.params?.orderId || route.params?.id || activeOrder?.id;
   const initialToken = route.params?.trackingToken || route.params?.token || route.params?.tracking_token;
+  const passedInitialOrder = route.params?.initialOrder || null;
 
-  const [effectiveOrderId, setEffectiveOrderId] = useState<number | string | null>(initialOrderId || null);
-  const [effectiveToken, setEffectiveToken] = useState<string | null>(initialToken || null);
-  const [isResolvingCredentials, setIsResolvingCredentials] = useState<boolean>(true);
+  const [effectiveOrderId, setEffectiveOrderId] = useState<number | string | null>(
+    initialOrderId || passedInitialOrder?.id || null
+  );
+  const [effectiveToken, setEffectiveToken] = useState<string | null>(
+    initialToken || passedInitialOrder?.tracking_token || null
+  );
+  const [isResolvingCredentials, setIsResolvingCredentials] = useState<boolean>(
+    () => !Boolean(initialOrderId || initialToken || passedInitialOrder)
+  );
   const [isInitialFetching, setIsInitialFetching] = useState<boolean>(false);
 
   // Review prompt state
@@ -96,25 +103,36 @@ export default function TrackingScreen() {
   const maxStepByOrderRef = React.useRef<Record<string, number>>({});
   const lastTrackedStatusByOrderRef = React.useRef<Record<string, string>>({});
 
-  // Strict target scoping: never render stale currentOrder belonging to a different order
-  const trackedOrder = useMemo(() => {
-    if (!currentOrder) return null;
-    if (effectiveOrderId) {
-      return orderMatchesTarget(currentOrder, effectiveOrderId) ? currentOrder : null;
-    }
-    return effectiveToken ? currentOrder : null;
-  }, [currentOrder, effectiveOrderId, effectiveToken]);
-
   const cachedListOrder = useMemo(() => {
     if (!effectiveOrderId || !Array.isArray(myOrders)) return null;
     return myOrders.find((o: any) => orderMatchesTarget(o, effectiveOrderId)) || null;
   }, [myOrders, effectiveOrderId]);
 
+  // Seed from live currentOrder, Redux order cache, or passed params so Track Order opens without skeleton stall
+  const trackedOrder = useMemo(() => {
+    if (currentOrder) {
+      if (effectiveOrderId) {
+        if (orderMatchesTarget(currentOrder, effectiveOrderId)) return currentOrder;
+      } else if (effectiveToken) {
+        return currentOrder;
+      }
+    }
+    if (cachedListOrder) return cachedListOrder;
+    if (passedInitialOrder) {
+      if (!effectiveOrderId || orderMatchesTarget(passedInitialOrder, effectiveOrderId)) {
+        return passedInitialOrder;
+      }
+    }
+    return null;
+  }, [currentOrder, cachedListOrder, passedInitialOrder, effectiveOrderId, effectiveToken]);
+
   // Robust async credential resolver across SecureStore/AsyncStorage keys & route params
   useEffect(() => {
     let isMounted = true;
     async function resolveCredentials() {
-      setIsResolvingCredentials(true);
+      if (!route.params?.orderId && !route.params?.id && !route.params?.initialOrder && !activeOrder?.id) {
+        setIsResolvingCredentials(true);
+      }
       const explicitId: any = route.params?.orderId || route.params?.id || null;
       let targetId: any = explicitId || activeOrder?.id || null;
       let targetToken: string | null = route.params?.trackingToken || route.params?.token || route.params?.tracking_token || null;
@@ -726,7 +744,7 @@ export default function TrackingScreen() {
     return error;
   }, [error]);
 
-  if (isResolvingCredentials || (!trackedOrder && !sanitizedError && (isInitialFetching || loading || Boolean(effectiveOrderId || effectiveToken)))) {
+  if ((isResolvingCredentials && !trackedOrder) || (!trackedOrder && !sanitizedError && (isInitialFetching || loading || Boolean(effectiveOrderId || effectiveToken)))) {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.header}>

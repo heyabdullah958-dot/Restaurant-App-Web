@@ -27,6 +27,7 @@ import { StatusBar } from 'expo-status-bar';
 import api, { getActiveBaseUrl } from '../services/api';
 import { configureGoogleSignIn, signInWithGoogleNative } from '../services/googleAuthService';
 import ServerConfigModal from '../components/ServerConfigModal';
+import { validatePakistaniPhone } from '../utils/validation';
 
 const { width } = Dimensions.get('window');
 
@@ -253,8 +254,9 @@ export default function AuthScreen({ navigation, route }: { navigation: any; rou
         errors.email = 'Please enter a valid email address';
       }
       
-      if (!phone.trim()) {
-        errors.phone = 'Phone number is required';
+      const phoneCheck = validatePakistaniPhone(phone);
+      if (!phoneCheck.isValid) {
+        errors.phone = phoneCheck.error || 'Enter a valid Pakistani mobile number (03XXXXXXXXX or +923XXXXXXXXX).';
       }
     }
 
@@ -276,7 +278,7 @@ export default function AuthScreen({ navigation, route }: { navigation: any; rou
     } else {
       const cleanUsername = username.trim();
       const cleanEmail = email.trim().toLowerCase();
-      const cleanPhone = phone.trim();
+      const cleanPhone = validatePakistaniPhone(phone).normalized || phone.trim();
       const cleanPassword = password.trim();
       const result = await dispatch(registerUser({ 
         username: cleanUsername, 
@@ -432,7 +434,7 @@ export default function AuthScreen({ navigation, route }: { navigation: any; rou
                     <Ionicons name="call-outline" size={20} color={COLORS.gray} style={styles.inputIcon} />
                     <TextInput
                       style={styles.input}
-                      placeholder="Phone (e.g. +923001234567)"
+                      placeholder="Mobile (e.g. 03001234567 or +923001234567)"
                       multiline={false}
                       numberOfLines={1}
                       keyboardType="phone-pad"
